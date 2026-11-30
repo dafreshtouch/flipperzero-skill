@@ -36,20 +36,16 @@ CHUNK_SIZE = 8192  # same chunk size as flipper/storage.py
 XFER_TIMEOUT = 60.0  # idle timeout while transferring (storage.py WRITE_CHUNK_TIMEOUT)
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 REGIONS = {"0": "Unknown", "1": "EuRu", "2": "UsCaAu", "3": "Jp", "4": "World"}
-CLI_ERRORS = (
-    "could not find command",
-    "this command cannot be run while an application is open",
-    "failed to load external command",
-    ": illegal option -- ",
-)
+CLI_ERRORS = ("could not find command", "cannot be run while an application is open",
+              "failed to load external command", ": illegal option -- ")
 
 
 class FlipperError(Exception):
-    pass
+    """Device, protocol or command error (message is user-facing)."""
 
 
 class FlipperTimeout(FlipperError):
-    pass
+    """No expected output within the timeout."""
 
 
 def need_pyserial():
@@ -495,12 +491,6 @@ def do_install_fap(args, cli):
     return 0
 
 
-def do_launch(args, cli):
-    cli.launch(args.target, args.args)
-    print(f"launched {args.target}")
-    return 0
-
-
 def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--port", default=argparse.SUPPRESS,
@@ -508,7 +498,7 @@ def build_parser():
     common.add_argument("--debug", action="store_true", default=argparse.SUPPRESS,
                         help="print raw serial traffic to stderr")
     parser = argparse.ArgumentParser(
-        description=__doc__.split("\n\n")[0], epilog="Run '<subcommand> --help' for details.",
+        description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n", 2)[2],
         parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="sub", metavar="SUBCOMMAND")
     sub.required = True
@@ -550,7 +540,8 @@ def build_parser():
     p.add_argument("--category", default="Tools",
                    help="apps sub-folder = fap_category from application.fam (default Tools)")
     p.add_argument("--launch", action="store_true", help="close the running app and start this one")
-    p = add("launch", do_launch, "start an app: .fap path or built-in app name (loader open)")
+    p = add("launch", lambda a, cli: cli.launch(a.target, a.args) or 0,
+            "start an app: .fap path or built-in app name (loader open); prints nothing on success")
     p.add_argument("target", help='e.g. /ext/apps/Tools/my_app.fap or "Infrared"')
     p.add_argument("args", nargs="?", help="optional argument string passed to the app")
     return parser

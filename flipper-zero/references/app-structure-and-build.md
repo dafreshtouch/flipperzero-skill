@@ -130,7 +130,8 @@ available: draw your own into `images/`. (Momentum's SDK does ship it, §13.)
 - `fap_file_assets="files"`: `files/levels/l1.txt` is embedded and unpacked to
   `/ext/apps_assets/<name>/levels/l1.txt` on launch whenever its hash differs from
   `.assets.signature`. The folder is **deleted and rewritten** then, so never save user data there.
-- To move data from an old hard-coded path: `storage_common_migrate(storage, EXT_PATH("old"), APP_DATA_PATH(""))`.
+- Moving data from an old hard-coded folder: `storage_common_migrate(storage, src_dir, dst_dir)` moves
+  the contents (renaming conflicts) and deletes the source on success.
 - Details on file APIs: `storage-and-data.md`.
 
 ## 6. Libraries and sources
