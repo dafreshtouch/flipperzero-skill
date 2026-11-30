@@ -34,8 +34,9 @@ The Flipper enumerates as a USB CDC-ACM serial port (firmware: `targets/f7/furi_
   `>: `. Closing the port (DTR low) ends the session; reopening starts a new one
   (firmware: `applications/services/cli/cli_vcp.c`, `lib/toolbox/cli/shell/`).
 - **Only one program can hold the port.** Close qFlipper, any lab.flipper.net tab (WebSerial),
-  `ufbt cli`, screen/minicom before scripting. Busy port symptoms: `Device or resource busy`
-  (Linux/macOS), `Access is denied`/`PermissionError` (Windows), or a silent port.
+  `ufbt cli`, screen/minicom before scripting. Busy port symptoms: `Device or resource busy` or
+  `Could not exclusively lock port` (Linux/macOS), `Access is denied`/`PermissionError` (Windows),
+  or a port that opens but never shows a prompt.
 - Linux `Permission denied` = missing rights, not busy: add the user to `dialout` (Debian/Ubuntu) or
   `uucp` (Arch) or install Flipper's udev rules (qFlipper ships them), then log in again.
 - **No port at all?** Charge-only cable; Flipper in DFU mode (black screen); or an app that switches USB
@@ -95,7 +96,8 @@ Rules that save debugging time:
   mode/set` on debug pins (PA13, PA14, PB6, PB7, PB14, PB8, PB9). Send `y` (or anything else to cancel).
 - **Command plugins live on the SD card.** `ir`, `subghz`, `rfid`, `ikey`, `nfc`, `onewire`, `buzzer`,
   `neofetch` are `.fal` files in `/ext/apps_data/cli/plugins/` (installed with the firmware's SD
-  resources). Without an SD card, or after copying a new `cli_<name>.fal`, run `reload_ext_cmds`.
+  resources), so they vanish without an SD card. The list is rescanned on SD insert/remove; after
+  copying a new `cli_<name>.fal` by hand, run `reload_ext_cmds`.
 
 ## 4. Command reference (official firmware)
 
@@ -112,7 +114,7 @@ Syntax is taken from the usage strings in the sources (`applications/services/cl
 | `device_info`, `!` | same as `info device` but legacy underscore keys (`hardware_model`, `firmware_origin_fork`) |
 | `uptime` | `Uptime: 1h2m3s` |
 | `date` | prints `2026-11-30 14:05:00 1` (last field = ISO weekday 1–7) |
-| `date 2026-11-30 14:05:00 7` | set RTC; all 7 fields required |
+| `date 2026-11-30 14:05:00 1` | set RTC; all 7 fields required (`%Y-%m-%d %H:%M:%S %u`) |
 | `log [none\|error\|warn\|info\|default\|debug\|trace]` | stream system log (incl. JS `console.*`, FURI_LOG from your app) until Ctrl+C; level reverts afterwards |
 | `top [interval]` | thread list, heap, CPU; refreshes every 1 s until Ctrl+C; `top 0` = one snapshot, `top 500ms`. (`ps` no longer exists) |
 | `free`, `free_blocks` | heap statistics / free block dump |
@@ -296,6 +298,7 @@ Same shell, prompt (`>: `), storage/loader protocol and `info device` format in 
 | Topic | Momentum (`mntm-012`) | Unleashed (`unlshd-095`) |
 |---|---|---|
 | Moved from firmware to SD plugins (`/ext/apps_data/cli/plugins`) | `loader`, `power`, `input`, `date`, `uptime`, `top`, `sysctl`, `gpio`, `led`, `vibro`, `i2c`, `bt`, `crypto`, `js` | `gpio`, `led`, `vibro`, `i2c`, `bt`, `crypto`, `js` |
+| Still built in (work without SD) | `help`, `info`, `device_info`/`!`, `log`, `free`, `free_blocks`, `echo`, `sleep`, `storage`, `update`, `factory_reset`, `start_rpc_session` | official set minus the row above |
 | Extra commands | `src` (prints repo URL), `clear` (clear screen), `storage migrate <old> <new>` (move dir, renaming duplicates), `input keyboard` (drive the UI with arrow/Enter/Backspace keys) | `rfid read ask134`, `rfid raw_read ask134 <file>` |
 | `loader open` args | remainder passed **verbatim**: do not quote app args (`loader open "Sub-GHz" /ext/subghz/a b.sub`) | as official (quotes stripped) |
 | `loader list` | also lists external (SD) apps | splits `Int Settings` / `Ext Settings` |

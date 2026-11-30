@@ -170,11 +170,17 @@ def query_device(port: str, timeout: float = 5.0) -> dict:
     """Run `device_info` (the machine-readable variant of `info device`) and parse it."""
     import serial
 
-    def read_until(ser, marker: bytes) -> bytes:
-        buf, deadline = b"", time.monotonic() + timeout
-        while marker not in buf:
+    def read_until(ser, marker: bytes, buf: bytes = b"", start: int = 0) -> bytes:
+        """Read until marker appears in buf at or after start; returns the whole buffer.
+
+        ser.read() returns everything available, which can already include later output
+        (e.g. the final prompt), so callers continue on the same buffer instead of a new one."""
+        deadline = time.monotonic() + timeout
+        while buf.find(marker, start) < 0:
             if time.monotonic() > deadline:
-                raise TimeoutError(f"no CLI prompt from {port} (is it busy or in RPC mode?)")
+                tail = buf[-120:].decode("utf-8", "replace")
+                die(f"no answer from {port} while waiting for {marker!r} (busy, locked, or in RPC "
+                    f"mode?). Last bytes received: {tail!r}")
             buf += ser.read(ser.in_waiting or 1)
         return buf
 
@@ -184,11 +190,16 @@ def query_device(port: str, timeout: float = 5.0) -> dict:
         die(f"cannot open {port}: {e}. Close qFlipper, lab.flipper.net or any open terminal.")
     with ser:
         time.sleep(0.3)
-        ser.write(b"\r")
+        ser.write(b"\r")  # wake the CLI in case its banner/prompt was already printed
         read_until(ser, b">: ")
+        time.sleep(0.2)
         ser.reset_input_buffer()
         ser.write(b"device_info\r")
-        raw = read_until(ser, b">: ").decode("utf-8", "replace")
+        # Like the SDK's storage.py: wait for a known key first, so a stale prompt left over
+        # from the wake-up "\r" can't end the read before the real output arrives.
+        raw = read_until(ser, b"hardware_model")
+        raw = read_until(ser, b">: ", raw, raw.find(b"hardware_model"))
+        raw = raw.decode("utf-8", "replace")
     info = {}
     for line in raw.splitlines():
         m = re.match(r"^\s*([A-Za-z0-9_.]+)\s*:\s*(.*?)\s*$", line)
@@ -318,9 +329,11 @@ def cmd_detect(args) -> int:
 def compat_verdict(sdk_api, dev_api) -> str:
     if not sdk_api:
         return "unknown"
-    if sdk_api[0] != dev_api[0]:
-        newer = "SDK" if sdk_api[0] > dev_api[0] else "device firmware"
-        return f"INCOMPATIBLE (API major differs; the {newer} is newer — update the other side)"
+    if sdk_api[0] > dev_api[0]:
+        return ("INCOMPATIBLE: the SDK's API major is newer than the device's. Update the device "
+                "firmware, or build with an SDK matching its version (ufbt update --url/--local)")
+    if sdk_api[0] < dev_api[0]:
+        return "INCOMPATIBLE: the device firmware is newer than the SDK. Refresh it: fzbuild.py setup"
     if sdk_api[1] > dev_api[1]:
         return ("loads unless the app uses functions added after the device's API minor "
                 "(then: MissingImports) — updating the device is safest")
