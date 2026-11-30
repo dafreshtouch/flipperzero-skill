@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: ir-remote-file-lg
+expected_outcome: |
+  A Flipper infrared signals file with five parsed NEC signals for an LG TV (address 04 00 00 00; commands
+  power 08, vol+ 02, vol- 03, mute 09, input 0B, each as 4 hex bytes), in the exact Flipper Format, which loads
+  in the Infrared app. The answer says to put it in the infrared folder on the SD card (/ext/infrared/).

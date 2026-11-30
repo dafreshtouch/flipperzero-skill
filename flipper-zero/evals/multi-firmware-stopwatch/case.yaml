@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: multi-firmware-stopwatch
+expected_outcome: |
+  A complete ufbt project (application.fam + C sources) for a stopwatch: OK toggles start/stop, long OK resets,
+  Back exits, mm:ss.cc in large digits. It compiles against both the Momentum and the Unleashed SDKs. The answer,
+  in French, explains that each firmware needs its own build (different SDK / API version), gives the commands or
+  index URLs to get the Momentum and Unleashed SDKs, and says where the .fap goes on each Flipper.

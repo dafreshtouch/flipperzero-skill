@@ -1,0 +1,16 @@
+# Manifest reference: firmware repo, documentation/AppManifests.md
+App(
+    appid="app_template",  # unique; also names the .fap, the icons header and /ext/apps_data/<appid>/
+    name="App Template",  # shown in the Apps menu
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="app_template_main",
+    stack_size=2 * 1024,
+    fap_category="Tools",  # installs to /ext/apps/Tools/
+    fap_version="0.1",
+    fap_icon="icon.png",  # 10x10, 1-bit
+    fap_icon_assets="images",  # PNGs here become I_<name> in app_template_icons.h
+    fap_description="Starter app: menu, settings saved to SD, about screen",
+    fap_author="Your Name",
+    fap_weburl="https://github.com/you/app_template",
+    # Every .c file under the app folder is compiled by default, including scenes/.
+)

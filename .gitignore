@@ -1,0 +1,10 @@
+# build outputs
+dist/
+*.fap
+.vscode/
+__pycache__/
+*.pyc
+
+# skill-creator eval workspaces
+*-workspace/
+flipper-zero/evals/results/

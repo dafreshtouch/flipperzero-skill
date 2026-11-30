@@ -1,0 +1,46 @@
+# Builds the app once per firmware so each .fap matches that firmware's API.
+# Artifacts: <repo>-<firmware>-<suffix> (suffix = target + API + SDK version).
+name: "FAP: build for Official, Momentum and Unleashed"
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1" # weekly, to catch SDK API changes early
+
+jobs:
+  ufbt-build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # one firmware failing must not hide the others' results
+      matrix:
+        include:
+          - firmware: official
+            sdk-index-url: https://update.flipperzero.one/firmware/directory.json
+            sdk-channel: release
+          - firmware: momentum
+            sdk-index-url: https://up.momentum-fw.dev/firmware/directory.json
+            sdk-channel: release
+          - firmware: unleashed
+            sdk-index-url: https://up.unleashedflip.com/directory.json
+            sdk-channel: release
+          # Development channels (early warning for upcoming API changes):
+          # - firmware: official-dev
+          #   sdk-index-url: https://update.flipperzero.one/firmware/directory.json
+          #   sdk-channel: dev
+    name: "ufbt: ${{ matrix.firmware }}"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build with ufbt
+        uses: flipperdevices/flipperzero-ufbt-action@v0.1
+        id: build-app
+        with:
+          sdk-index-url: ${{ matrix.sdk-index-url }}
+          sdk-channel: ${{ matrix.sdk-channel }}
+      - name: Upload app artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}-${{ matrix.firmware }}-${{ steps.build-app.outputs.suffix }}
+          path: ${{ steps.build-app.outputs.fap-artifacts }}

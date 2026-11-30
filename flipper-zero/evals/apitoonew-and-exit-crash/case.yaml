@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: apitoonew-and-exit-crash
+expected_outcome: |
+  Explains that ApiTooNew means the .fap was built with an SDK whose API major (official, 88) is newer than
+  Momentum's (87): updating the firmware won't help; rebuild with the Momentum SDK (ufbt update with Momentum's
+  index URL). Identifies the crash: the submenu and widget are freed while their views are still registered in the
+  ViewDispatcher; the views must be removed first. Gives the corrected free function. Answers in French.

@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: cli-backup-script
+expected_outcome: |
+  A Python script that talks to the Flipper's text CLI over its USB serial port (pyserial or the skill's
+  flipper_serial.py), walks /ext/subghz and /ext/infrared recursively with storage commands, downloads files with a
+  storage read command while waiting for the CLI prompt correctly, and skips files whose size or MD5 matches the
+  local copy. The answer explains how to run it and that qFlipper / lab.flipper.net must be closed so the port is
+  free.
