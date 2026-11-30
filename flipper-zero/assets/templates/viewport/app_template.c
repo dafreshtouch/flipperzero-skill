@@ -51,8 +51,9 @@ static void app_template_draw_callback(Canvas* canvas, void* context) {
 
 static void app_template_input_callback(InputEvent* event, void* context) {
     AppTemplate* app = context;
-    // Copy the event into the queue; the main loop does the real work.
-    furi_message_queue_put(app->input_queue, event, FuriWaitForever);
+    // Copy the event into the queue; the main loop does the real work. Timeout 0: this runs in
+    // the GUI thread, which must never block (if the queue is full, dropping a key is harmless).
+    furi_message_queue_put(app->input_queue, event, 0);
 }
 
 static AppTemplate* app_template_alloc(void) {
