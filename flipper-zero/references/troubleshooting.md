@@ -68,8 +68,8 @@ From the CLI (`loader open <path>`) or `ufbt launch` the same failure prints as 
 `Preload failed, /ext/apps/Tools/my_app.fap: Update Application to use with this Firmware (ApiTooOld)`,
 `... Update Firmware to use with this Application (ApiTooNew)`, `Load failed, ...: Update Firmware to
 use with this Application (MissingImports)`, `Application "X" not found`, or
-`Loader is locked, please close the "X" first`. With MissingImports, `log` also shows
-`Can't find symbol with hash ...` for each unresolved symbol.
+`Loader is locked, please close the "X" first`. With MissingImports, `log` also names each
+missing function: `[E][Elf]   No symbol address of <name>`.
 
 Compatibility rule: only the **major** API version must match (minor isn't checked), then every
 imported name must resolve. Compare `ufbt get_apiversion` with the device's `info device`
@@ -144,14 +144,19 @@ Check a name quickly: `grep ',strcat,' $UFBT_HOME/current/sdk_headers/f7_sdk/tar
 
 On a crash the firmware disables interrupts, prints a dump, then **reboots** (release firmware, no
 debugger) or **halts at a breakpoint** (debugger attached). The dump goes to the log output with
-interrupts off, so capture it on the hardware UART (pins 13 TX, 14 RX, 230400 baud); a USB `log`
-session usually ends before it's printed. Format:
+interrupts off, so capture it on the hardware UART (pins 13 TX, 14 RX, 230400 baud by default); a
+USB `log` session usually won't receive it. Format:
 
 ```
-[CRASH][<thread name>] <message>
-	r0 : ... lr : ...
-	stack watermark: ...
-	     heap total: ... heap free: ... heap watermark: ...
+[CRASH][<thread name or ISR name>] <message>
+	r0 : 0x...      (r0..r11, one per line)
+	lr : 0x...
+	stack watermark: <bytes>
+	     heap total: ...
+	      heap free: ...
+	 heap watermark: ...
+	core2: not faulted
+Rebooting system.      (or "System halted. Connect debugger for more info")
 ```
 
 After a reboot only messages located in flash survive; a FAP's strings live in RAM, so your own
@@ -165,7 +170,6 @@ After a reboot only messages located in flash survive; a FAP's strings live in R
 | `out of memory` / `malloc(0)` / `memmgt in ISR` | §6 |
 | `HardFault`, `BusFault`, `UsageFault` | Wild pointer, use-after-free, unaligned access, bad function pointer (e.g. calling into an unloaded FAP, §10) |
 | `You are doing it wrong` | A thread exited the wrong way (e.g. returning from inside a critical section) |
-| `Service threads MUST NOT return` | Internal service misuse |
 
 FAP code is relocated into RAM at load time, so `addr2line` on `dist/debug/<appid>_d.elf` with the
 raw `lr` doesn't work directly. Use `ufbt debug` (SWD probe), which loads the FAP's symbols at its
@@ -257,8 +261,8 @@ the timer service thread. Consequences:
   can fill, or dialogs. Copy the event into a queue with timeout 0 and return.
 - **Lock-order deadlock**: the app thread holds your mutex and calls something that needs the GUI
   lock (`view_dispatcher_add/remove_view`, `gui_add/remove_view_port`), while the GUI thread sits in
-  your draw callback waiting for that mutex. The same applies to a `with_view_model(...)` block,
-  which holds the model mutex: keep those blocks to plain data updates.
+  your draw callback waiting for that mutex. The same applies to a `with_view_model(...)` block on a
+  locking model, which holds the model mutex: keep those blocks to plain data updates.
 - `view_port_update()` is safe from any thread, but call it after releasing your mutex.
 - `FuriMutexTypeNormal` isn't recursive: taking it twice in one thread deadlocks. Releasing from a
   thread that doesn't own it returns an error (crash if wrapped in `furi_check`). Mutex calls from an
@@ -325,7 +329,7 @@ returning:
 
 Use `FURI_LOG_*` with a `#define TAG "MyApp"`. Both run their formatter on your stack (watch the
 stack size), and `%f` needs a `(double)` cast. View with `ufbt cli` → `log` / `log debug`; only one
-program can hold the port. Background logging into a file is not built in: write with storage APIs.
+program can hold the port.
 
 ## 12. App missing from the menu, launch problems
 
@@ -345,7 +349,7 @@ program can hold the port. Background logging into a file is not built in: write
   dialout $USER` and install `$UFBT_HOME/current/scripts/debug/41-flipper.rules` into
   `/etc/udev/rules.d/`, then `sudo udevadm control --reload-rules && sudo udevadm trigger`.
 - Launch works but nothing visible: the app may have crashed/returned immediately. Watch `log` while
-  launching (`Loader: Loading ...`, `App returned: <code>`, `Application stopped. Free heap: ...`).
+  launching (tag `Loader`: `Loading <path>`, `App returned: <code>`, `Application stopped. Free heap: ...`).
 
 ## 13. SD card missing
 

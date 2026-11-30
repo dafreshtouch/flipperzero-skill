@@ -61,13 +61,13 @@ and `apptype` are mandatory, but an installable app needs the fields in the firs
 | `entry_point` | none | Exact C function name (see §3). |
 | `stack_size` | `2048` | Bytes for the app thread (`uint16_t`, so < 64 KB). Template uses `2 * 1024`; GUI apps doing storage/FlipperFormat work commonly use `4 * 1024`. Too small → crash; too big → less heap. |
 | `fap_category` | `""` | Subfolder under `/ext/apps/`: `fap_category="Tools"` installs to `/ext/apps/Tools/<appid>.fap` and appears under **Apps → Tools**. Any string works for the firmware; the catalog accepts `Sub-GHz`, `RFID`, `NFC`, `Infrared`, `GPIO`, `iButton`, `USB`, `Games`, `Media`, `Tools`, `Bluetooth`. Firmware examples use `Examples`/`Debug`. Avoid `assets`: the Apps browser hides folders with that name. |
-| `fap_icon` | none | Path to a 10x10 PNG, 1-bit (black = lit pixel). Wrong size fails: `Flipper app icon must be 10x10 pixels, but 12x10 was given`. |
+| `fap_icon` | none | Path to a 10x10 PNG, 1-bit (black = drawn pixel). Wrong size fails: `Flipper app icon must be 10x10 pixels, but 12x10 was given`. |
 | `fap_version` | `"0.1"` | String `"1.2"` or tuple `(1, 2)`. Only major.minor are stored. A float (`1.2`) fails on the official SDK with the cryptic `TypeError: 'float' object is not iterable`. Exposed to C as `FAP_VERSION`. |
 | `fap_description`, `fap_author`, `fap_weburl` | `""` | Metadata; the catalog maps `short_description` ↔ `fap_description`. |
 | `fap_icon_assets` | none | Folder of PNGs compiled into `<appid>_icons.h` (§4). Template sets `"images"`. |
 | `fap_icon_assets_symbol` | appid | Changes the generated header/bundle name to `<symbol>_icons.h`. |
 | `fap_file_assets` | none | Folder embedded in the `.fap` and unpacked to the app's assets dir on launch (§5). |
-| `fap_libs` | `[]` | Extra SDK static libs to link (they add size and RAM): e.g. `"mbedtls"`, `"u8g2"`, `"music_worker"`, `"infrared"`, `"ble_profile"`, `"hwdrivers"`, `"assets"`. Names = `lib*.a` in `$UFBT_HOME/current/lib/`. |
+| `fap_libs` | `[]` | Extra SDK static libs to link (they add size and RAM): e.g. `"mbedtls"`, `"u8g2"`, `"music_worker"`, `"infrared"`, `"ble_profile"`, `"hwdrivers"`. Names = `lib*.a` in `$UFBT_HOME/current/lib/`. |
 | `fap_private_libs` | `[]` | `Lib(name=..., fap_include_paths=["."], sources=["*.c*"], cflags=[], cdefines=[], cincludes=[])`; sources live in `lib/<name>/` (§6). |
 | `sources` | `["*.c*"]` | Recursive globs; `"!x"` excludes. `lib/` is always excluded (reserved for private libs). |
 | `cdefines` | `[]` | For external apps: defines used when compiling this app. |
@@ -96,7 +96,7 @@ int32_t my_app_app(void* p);   // name must equal entry_point; non-static; retur
 
 ## 4. Images: images/ to `<appid>_icons.h`
 
-Every PNG under the `fap_icon_assets` folder (recursive) is converted to 1-bit (dark = lit pixel),
+Every PNG under the `fap_icon_assets` folder (recursive) is converted to 1-bit (dark = drawn pixel),
 compressed and exported as a `const Icon`:
 
 | Source | Symbol |

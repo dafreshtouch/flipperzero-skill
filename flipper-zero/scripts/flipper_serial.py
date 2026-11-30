@@ -109,6 +109,11 @@ def clean(raw):
     return text.replace("\r\n", "\n").replace("\r", "")
 
 
+def progress(label, done, total, final=False):
+    if sys.stderr.isatty():
+        print(f"\r  {label} {done}/{total} B", end="\n" if final else "", file=sys.stderr, flush=True)
+
+
 def check_cli_text(text, what):
     # The line editor accepts printable ASCII only; '"' cannot be escaped in paths.
     bad = [c for c in text if not (" " <= c <= "~")]
@@ -287,10 +292,7 @@ class FlipperCLI:
                     self.remove(posixpath.join(path, name), recursive=True)
         self.storage("remove", path)
 
-    def md5(self, path):
-        return self.storage("md5", path, timeout=XFER_TIMEOUT).strip().lower()
-
-    def push(self, local, remote, verify=True, progress=False):
+    def push(self, local, remote, verify=True, show_progress=False):
         size = os.path.getsize(local)
         check_cli_text(remote, "path")
         st = self.stat(remote)
@@ -317,20 +319,18 @@ class FlipperCLI:
                 if tail:
                     raise FlipperError(f"write_chunk {remote}: {tail}")
                 sent += len(data)
-                if progress and sys.stderr.isatty():
-                    print(f"\r  push {sent}/{size} B", end="", file=sys.stderr, flush=True)
+                if show_progress:
+                    progress("push", sent, size, final=sent == size)
                 if not data:
                     break
-        if progress and sys.stderr.isatty():
-            print(file=sys.stderr)
         if verify:
             with open(local, "rb") as f:
                 local_md5 = hashlib.md5(f.read()).hexdigest()
-            if self.md5(remote) != local_md5:
+            if self.storage("md5", remote, timeout=XFER_TIMEOUT).strip().lower() != local_md5:
                 raise FlipperError(f"md5 mismatch after upload of {remote}")
         return sent
 
-    def pull(self, remote, progress=False):
+    def pull(self, remote, show_progress=False):
         check_cli_text(remote, "path")
         self.write(f'storage read_chunks "{remote}" {CHUNK_SIZE}\r'.encode("ascii"))
         self.read_until(EOL, 10.0)  # echo
@@ -344,10 +344,8 @@ class FlipperCLI:
             self.read_until(b"Ready?\r\n", XFER_TIMEOUT)
             self.write(b"y")  # any byte releases the next chunk
             data += self.read_exact(min(CHUNK_SIZE, size - len(data)))
-            if progress and sys.stderr.isatty():
-                print(f"\r  pull {len(data)}/{size} B", end="", file=sys.stderr, flush=True)
-        if progress and sys.stderr.isatty():
-            print(file=sys.stderr)
+            if show_progress:
+                progress("pull", len(data), size, final=len(data) == size)
         self.read_until(PROMPT, XFER_TIMEOUT)
         return bytes(data)
 
@@ -467,7 +465,7 @@ def do_push(args, cli):
         remote += os.path.basename(args.local)
     if args.parents:
         cli.mkdir(posixpath.dirname(remote), parents=True)
-    n = cli.push(args.local, remote, verify=not args.no_verify, progress=True)
+    n = cli.push(args.local, remote, verify=not args.no_verify, show_progress=True)
     print(f"{args.local} -> {remote} ({n} bytes{', md5 ok' if not args.no_verify else ''})")
     return 0
 
@@ -476,20 +474,10 @@ def do_pull(args, cli):
     local = args.local or posixpath.basename(args.remote)
     if os.path.isdir(local):
         local = os.path.join(local, posixpath.basename(args.remote))
-    data = cli.pull(args.remote, progress=True)
+    data = cli.pull(args.remote, show_progress=True)
     with open(local, "wb") as f:
         f.write(data)
     print(f"{args.remote} -> {local} ({len(data)} bytes)")
-    return 0
-
-
-def do_mkdir(args, cli):
-    cli.mkdir(args.path, parents=args.parents)
-    return 0
-
-
-def do_rm(args, cli):
-    cli.remove(args.path, recursive=args.recursive)
     return 0
 
 
@@ -499,7 +487,7 @@ def do_install_fap(args, cli):
     target_dir = f"/ext/apps/{args.category}"
     remote = f"{target_dir}/{os.path.basename(args.fap)}"
     cli.mkdir(target_dir, parents=True)
-    n = cli.push(args.fap, remote, verify=True, progress=True)
+    n = cli.push(args.fap, remote, verify=True, show_progress=True)
     print(f"installed {remote} ({n} bytes, md5 ok)")
     if args.launch:
         cli.launch(remote)
@@ -537,8 +525,8 @@ def build_parser():
     p.add_argument("--all", action="store_true", help="also print every raw key")
     p = add("cmd", do_cmd, "run one CLI command and print its output up to the next prompt")
     p.add_argument("command", help='full command line, e.g. "storage info /ext"')
-    p.add_argument("--timeout", type=float, default=10.0,
-                   help="seconds to wait for the prompt; then Ctrl+C is sent (default 10)")
+    p.add_argument("--timeout", type=float, default=10.0, help="seconds to wait for the prompt, "
+                   "then Ctrl+C is sent - use for streaming commands like log/top (default 10)")
     p.add_argument("--raw", action="store_true", help="do not strip trailing newlines")
     p = add("ls", do_ls, "list a directory (dirs end in '/', files show size in bytes)")
     p.add_argument("path", nargs="?", default="/ext", help="Flipper path (default /ext)")
@@ -550,10 +538,11 @@ def build_parser():
     p = add("pull", do_pull, "download a file (storage read_chunks)")
     p.add_argument("remote", help="Flipper path")
     p.add_argument("local", nargs="?", help="local file or directory (default: ./<name>)")
-    p = add("mkdir", do_mkdir, "create a directory")
+    p = add("mkdir", lambda a, cli: cli.mkdir(a.path, parents=a.parents) or 0, "create a directory")
     p.add_argument("path")
     p.add_argument("-p", "--parents", action="store_true", help="create parents, no error if it exists")
-    p = add("rm", do_rm, "remove a file or empty directory")
+    p = add("rm", lambda a, cli: cli.remove(a.path, recursive=a.recursive) or 0,
+            "remove a file or empty directory")
     p.add_argument("path")
     p.add_argument("-r", "--recursive", action="store_true", help="remove a directory tree")
     p = add("install-fap", do_install_fap, "copy a .fap to /ext/apps/<Category>/ and optionally start it")

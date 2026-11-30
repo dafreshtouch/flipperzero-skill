@@ -163,7 +163,7 @@ Origin (0,0) is top-left: x runs 0..127 and y runs 0..63. Coordinates are `int32
 | `canvas_draw_icon(c,x,y,&I_name)`, `canvas_draw_icon_ex(c,x,y,&I_name,IconRotation90)` | Compiled-in image (§9); x,y is the top-left |
 | `canvas_draw_icon_animation(c,x,y,anim)` | Current frame of an `IconAnimation*` |
 | `canvas_draw_xbm(c,x,y,w,h,bits)` | Raw XBM: rows padded to bytes, LSB = leftmost pixel |
-| `canvas_set_bitmap_mode(c,true)` | Transparent bitmaps: only set bits are drawn |
+| `canvas_set_bitmap_mode(c,true)` | Transparent icons/XBM: only set bits are drawn. The per-frame reset does *not* restore it, and the canvas is shared, so set it back to `false` afterwards |
 | `canvas_width(c)`, `canvas_height(c)` | Respects layer and orientation |
 
 | elements.h helper | Draws |
@@ -443,7 +443,7 @@ All modules are in `<gui/modules/*.h>` and exported in all three SDKs. They shar
 | `text_input` | Keyboard | `text_input_set_result_callback(t,cb,ctx,buf,size,clear_default)`, `_set_header_text`, `_set_validator`, `_set_minimum_length` | header **ptr**; edits *your* `buf` in place |
 | `byte_input` | Hex bytes | `byte_input_set_result_callback(b,done_cb,changed_cb,ctx,bytes,count)`, `_set_header_text` | header **ptr**; edits `bytes` in place |
 | `number_input` | Integer | `number_input_set_result_callback(n,cb(ctx,int32_t),ctx,cur,min,max)`, `_set_header_text` | copied |
-| `date_time_input` | `DateTime` | `date_time_input_set_result_callback(d,changed_cb,done_cb,ctx,DateTime*)`, `_set_editable_fields(d,y,mo,d,h,mi,s)` | edits your struct |
+| `date_time_input` | `DateTime` | `date_time_input_set_result_callback(d,changed_cb,done_cb,ctx,DateTime*)`, `_set_editable_fields(dti,year,month,day,hour,min,sec)` (6 bools) | edits your struct |
 | `text_box` | Scrollable read-only text | `text_box_set_text`, `_set_font(TextBoxFontText/Hex)`, `_set_focus(TextBoxFocusStart/End)` | **ptr** |
 | `loading` | Hourglass | alloc/get_view/free only | swallows *all* keys, Back included |
 | `menu` / `button_menu` / `button_panel` | Icon menu / button grid / icon matrix | `menu_add_item(m,label,icon,index,cb,ctx)`; `button_menu_add_item(m,label,index,cb,type,ctx)`; `button_panel_reserve/_add_item` | |

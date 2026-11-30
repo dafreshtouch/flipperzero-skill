@@ -16,6 +16,7 @@ import argparse
 import os
 import re
 import sys
+from collections import namedtuple
 
 # ------------------------------------------------------------------ tables (from firmware source)
 IR_PROTOCOLS = {  # name: (address bits, command bits) - lib/infrared/encoder_decoder/*/
@@ -95,17 +96,19 @@ DUCKY_COMMANDS = set(  # applications/main/bad_usb/helpers/ducky_script_commands
 DUCKY_SETUP = {"REM", "ID", "BT_ID", "BLE_ID", "DEFAULT_DELAY", "DEFAULTDELAY", "STRING_DELAY",
                "STRINGDELAY", "DEFAULT_STRING_DELAY", "DEFAULTSTRINGDELAY"}
 DUCKY_MODIFIERS = {"CTRL", "CONTROL", "SHIFT", "ALT", "GUI", "WINDOWS"}
-DUCKY_KEYS = set("DOWNARROW DOWN LEFTARROW LEFT RIGHTARROW RIGHT UPARROW UP ENTER BREAK PAUSE "
-                 "CAPSLOCK DELETE BACKSPACE END ESC ESCAPE HOME INSERT NUMLOCK PAGEUP PAGEDOWN "
-                 "PRINTSCREEN SCROLLLOCK SPACE TAB MENU APP".split()) | {f"F{i}" for i in range(1, 25)}
+DUCKY_KEYS = {f"F{i}" for i in range(1, 25)} | set(
+    "DOWNARROW DOWN LEFTARROW LEFT RIGHTARROW RIGHT UPARROW UP ENTER BREAK PAUSE CAPSLOCK DELETE "
+    "BACKSPACE END ESC ESCAPE HOME INSERT NUMLOCK PAGEUP PAGEDOWN PRINTSCREEN SCROLLLOCK SPACE TAB "
+    "MENU APP".split())
 DUCKY_MEDIA = set("POWER REBOOT SLEEP LOGOFF EXIT HOME BACK FORWARD REFRESH SNAPSHOT PLAY PAUSE "
                   "PLAY_PAUSE NEXT_TRACK PREV_TRACK STOP EJECT MUTE VOLUME_UP VOLUME_DOWN FN "
                   "BRIGHT_UP BRIGHT_DOWN".split())
 DUCKY_MOUSE = set("LEFTCLICK LEFT_CLICK RIGHTCLICK RIGHT_CLICK MIDDLECLICK MIDDLE_CLICK "
                   "WHEELCLICK WHEEL_CLICK".split())
-DUCKY_HINTS = {"COMMAND": "GUI", "CMD": "GUI", "OPTION": "ALT", "DEL": "DELETE",
-               "RETURN": "ENTER", "WIN": "GUI", "SUPER": "GUI", "PGUP": "PAGEUP", "PGDN": "PAGEDOWN"}
-LAUNCHER = re.compile(r"^((GUI|WINDOWS)([ -](r|R|SPACE))?|CTRL[ -]ESC|ALT[ -]F2|CTRL[ -]ALT[ -][tT])$")
+DUCKY_HINTS = {"COMMAND": "GUI", "CMD": "GUI", "OPTION": "ALT", "DEL": "DELETE", "RETURN": "ENTER",
+               "WIN": "GUI", "SUPER": "GUI", "PGUP": "PAGEUP", "PGDN": "PAGEDOWN"}
+LAUNCHER = re.compile(  # key combos that open a run box / launcher / terminal
+    r"^((GUI|WINDOWS)([ -](r|R|SPACE))?|CTRL[ -]ESC|ALT[ -]F2|CTRL[ -]ALT[ -][tT])$")
 LONG_LINE = 512
 HEX2, UINT, INT = re.compile(r"^[0-9A-Fa-f]{2}$"), re.compile(r"^\d+$"), re.compile(r"^[+-]?\d+$")
 
@@ -121,9 +124,7 @@ class Report(list):
         self.append((line or 0, "warning", msg))
 
 
-class Entry:
-    def __init__(self, line, key, value):
-        self.line, self.key, self.value = line, key, value
+Entry = namedtuple("Entry", "line key value")
 
 
 class Doc:
@@ -316,7 +317,8 @@ def check_sub(doc, rep, path):
         check_frequency(fe, rep)
     pe, _ = need(doc, rep, "Preset", kind="str")
     if pe and pe.value in ("AM270", "AM650", "FM238", "FM12K", "FM476"):
-        rep.err(pe.line, "Preset needs the full name, e.g. FuriHalSubGhzPresetOok650Async for AM650")
+        rep.err(pe.line, "Preset needs the full name, e.g. FuriHalSubGhzPresetOok650Async "
+                         "for AM650")
     elif pe and name_ok(pe, SUBGHZ_PRESETS, rep, "Preset") and pe.value.endswith("Custom"):
         check_custom_preset(doc, rep, pe.line)
     pr, proto = need(doc, rep, "Protocol", kind="str")
@@ -456,7 +458,7 @@ def check_nfc_dict(doc, rep, path):
                             "Ultralight C / AES keys 32")
 
 
-# ------------------------------------------------------------------ LF RFID (.rfid), iButton (.ibtn)
+# ------------------------------------------------------------------ LF RFID, iButton
 def check_rfid(doc, rep, path):
     header(doc, rep, {"Flipper RFID key"}, {1})
     kt, _ = need(doc, rep, "Key type", kind="str")
@@ -482,7 +484,8 @@ def check_ibutton(doc, rep, path):
             need(doc, rep, "Data", sizes[kt.value])
         return
     pe, p = need(doc, rep, "Protocol", kind="str")
-    if not pe or not name_ok(pe, IB_NAMES, rep, "iButton protocol", {"DS1420": "Momentum/Unleashed"}):
+    variant = {"DS1420": "Momentum/Unleashed"}
+    if not pe or not name_ok(pe, IB_NAMES, rep, "iButton protocol", variant):
         return
     if p in IB_MISC:
         return need(doc, rep, "Data", IB_MISC[p])
@@ -559,7 +562,7 @@ def check_ducky_command(n, cmd, arg, prev, rep):
          f"{cmd} is only applied when it is the very first line of the file"),
         (cmd == "ID" and not re.match(r"^[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}( [^:]+(:.+)?)?$", arg),
          "err", "ID syntax: ID VID:PID [Manufacturer:Product] (VID/PID in hex)"),
-        (cmd in ("BT_ID", "BLE_ID") and not re.match(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2} .+", arg),
+        (cmd in ("BT_ID", "BLE_ID") and not re.match(r"^([0-9A-F]{2}:){5}[0-9A-F]{2} .", arg, re.I),
          "err", f"{cmd} syntax: {cmd} AA:BB:CC:DD:EE:FF Device Name"),
         (cmd in ("DELAY", "REPEAT") and not (UINT.match(arg) and int(arg) > 0), "err",
          f"{cmd} needs a positive integer, got '{arg}'"),
@@ -571,7 +574,7 @@ def check_ducky_command(n, cmd, arg, prev, rep):
         (cmd in ("STRING", "STRINGLN") and any(ord(c) > 127 for c in arg), "warn",
          "non-ASCII characters are skipped (official) or rejected (Unleashed); use a keyboard "
          "layout that has them or ALTSTRING"),
-        (cmd == "ALTCHAR" and not arg.isdigit(), "err", "ALTCHAR needs a decimal code (ALTCHAR 169)"),
+        (cmd == "ALTCHAR" and not arg.isdigit(), "err", "ALTCHAR needs a decimal code (169)"),
         (cmd == "SYSRQ" and len(arg) != 1, "err", "SYSRQ needs a single character"),
         (cmd in ("HOLD", "RELEASE", "GLOBE") and not key_ok, "err",
          f"{cmd}: '{arg}' is not a key name, modifier, mouse button or single character"),

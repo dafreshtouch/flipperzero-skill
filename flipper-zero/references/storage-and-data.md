@@ -103,7 +103,7 @@ storage_file_free(file);                              // closes if still open
 
 Rules and gotchas:
 - **Close even if open failed** (documented requirement). The handle keeps state until closed. Then reuse it or free it.
-- **Opening a path that is already open blocks forever.** On `FSE_ALREADY_OPEN`, `storage_file_open()` / `storage_dir_open()` wait for *someone* to close it. If the holder is your own thread (two handles to one file, or a forgotten close), the app deadlocks silently. Keep one handle per path and close before reopening, copying, renaming or removing.
+- **Opening a path that is already open blocks forever.** On `FSE_ALREADY_OPEN`, `storage_file_open()` / `storage_dir_open()` wait for *someone* to close it. If the holder is your own thread (two handles to one file, or a forgotten close), the app deadlocks silently. `storage_common_remove` on an open path does not wait; it returns `FSE_ALREADY_OPEN`. Keep one handle per path, and close it before reopening, copying, renaming or removing.
 - Reads and writes may be short. Loop until done or 0, then check `storage_file_get_error()`. Calls larger than 65535 bytes are chunked internally.
 - A read loop (*compiled*):
 ```c
@@ -380,7 +380,7 @@ bool pick_file(FuriString* selected) {
     return picked;  // true: `selected` holds the full real path
 }
 ```
-- Signature: `bool dialog_file_browser_show(DialogsApp*, FuriString* result_path, FuriString* preselected_path, const DialogsFileBrowserOptions*)`. Passing the same string for both arguments is the idiom: in, it is the start dir or the file to highlight; out, it is the selection. It is unchanged on cancel.
+- Signature: `bool dialog_file_browser_show(DialogsApp*, FuriString* result_path, FuriString* preselected_path, const DialogsFileBrowserOptions*)`. Passing the same string for both arguments is the idiom: in, it is the start dir or the file to highlight; out, it is the selection. On cancel (Back at the base folder) it returns false and the selection is not written, though any `/data` or `/assets` alias in the string has already been expanded to the real path.
 - **Always call `dialog_file_browser_set_basic_options()`** rather than filling the struct by hand. The defaults are `base_path=NULL`, `skip_assets=true`, `hide_dot_files=true`, `hide_ext=true`, no item callback, and the struct differs on Momentum (extra field).
 - Extension filter: include the dot (`".ir"`). Use `"*"` (or `""`) for all files. Official firmware accepts several extensions separated by `|` (`".txt|.csv"`, verified in `file_browser_worker.c`). The match is a case-insensitive suffix.
 - Icon: a 10x10 `const Icon*` or `NULL`. **Official and Unleashed SDKs export no firmware icons** (no `I_*` symbols in `api_symbols.csv`). Bundle your own PNG in the app's `images/` folder and include `<appid>_icons.h`. Momentum exports about 250 firmware icons, but using them makes the app non-portable.
@@ -410,5 +410,5 @@ Verified by diffing SDK headers and `api_symbols.csv` (official 1.5.1, mntm-012,
   - `dir_walk_set_recurse_filter(walk, const char** names, count)`.
   - `DialogsFileBrowserOptions.select_right` (select with the Right key; allows picking directories). It is initialized by `dialog_file_browser_set_basic_options()`.
   - Firmware icons (`assets_icons.h`).
-  Using any of these makes the app Momentum-only. Guard with a separate build, not `#ifdef`, because there is no variant macro in the official SDK. Each SDK does define `-DFW_ORIGIN_Official`, `-DFW_ORIGIN_Unleashed` and so on in `sdk.opts`, so `#ifdef FW_ORIGIN_Momentum`-style checks are possible if you must share one source tree. Verify the exact macro in your SDK's `sdk.opts`.
+  Using any of these makes the app Momentum-only. To keep one source tree, guard them with `#ifdef FW_ORIGIN_Momentum`. Each SDK's `sdk.opts` defines exactly one of `-DFW_ORIGIN_Official`, `-DFW_ORIGIN_Momentum` or `-DFW_ORIGIN_Unleashed` (verified in all three), and you still build once per firmware.
 - `/int` → `/ext/.int`, `/data` → `/ext/apps_data/<app>`, `/assets` → `/ext/apps_assets/<app>`: these strings are present in all three firmware binaries.
