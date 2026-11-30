@@ -114,8 +114,15 @@ when a task spans areas (a GPIO app with a menu needs `hardware.md` and `gui.md`
   where the file goes on the SD card (e.g. `/ext/infrared/`, `/ext/badusb/`) and how to copy it
   (qFlipper, an SD card reader, or `scripts/flipper_serial.py push`).
 - For the serial CLI, only one program can hold the port: close qFlipper and lab.flipper.net
-  first. `scripts/flipper_serial.py` wraps common operations (info, ls, push, pull, install-fap,
-  launch).
+  first. BadUSB, U2F and USB HID apps switch the USB mode and the serial port disappears while
+  they run. Most hardware commands (and `js`) refuse while an app is open: `loader close` first.
+  `could not find command` for `ir`/`subghz`/`nfc` usually means missing or outdated SD-card
+  resources (those commands are plugins loaded from the SD card).
+- `scripts/flipper_serial.py` wraps common operations (info, ls, push, pull, install-fap,
+  launch) and handles the protocol details: `storage write_chunk` appends, `storage read` is not
+  binary-safe, streaming commands need Ctrl+C. Prefer it over hand-rolled serial code.
+- JavaScript runs on mJS: no closures, `switch`, `try`, arrow functions or `JSON`. See
+  `javascript.md` before writing a script.
 
 ## Responsible use
 
