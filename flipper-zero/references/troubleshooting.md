@@ -86,7 +86,7 @@ Each message below was reproduced with the official SDK:
 |---|---|
 | `unused parameter 'p' [-Werror=unused-parameter]` | `UNUSED(p);` |
 | `unused variable 'x'` / `'f' defined but not used [-Werror=unused-function]` | Delete it, or `UNUSED(x)`; don't make the entry point `static` |
-| `format '%d' expects argument of type 'int', but argument has type 'int32_t' {aka 'long int'}` | `%ld`/`%lu` for `int32_t`/`uint32_t` (they are `long` on this target), `%zu` for `size_t` |
+| `format '%d' expects argument of type 'int', but argument 4 has type 'int32_t' {aka 'long int'}` | `%ld`/`%lu` for `int32_t`/`uint32_t` (they are `long` on this target), `%zu` for `size_t` |
 | `implicit conversion from 'float' to 'double' when passing argument to function [-Werror=double-promotion]` | `(double)f` when passing to `printf`/`FURI_LOG_*`/`snprintf` |
 | `"FOO" is not defined, evaluates to 0 [-Werror=undef]` | `#ifdef FOO` / `#if defined(FOO)` |
 | `comparison of integer expressions of different signedness` | Matching types or a cast |
@@ -143,7 +143,7 @@ Check a name quickly: `grep ',strcat,' $UFBT_HOME/current/sdk_headers/f7_sdk/tar
 - `furi_crash("msg")`: unconditional crash. `furi_halt("msg")`: stop without reboot.
 
 On a crash the firmware disables interrupts, prints a dump, then **reboots** (release firmware, no
-debugger) or **halts at a breakpoint** (debugger attached). The dump goes to the log output with
+debugger) or **halts at a breakpoint** (debugger attached, or a debug firmware build). The dump goes to the log output with
 interrupts off, so capture it on the hardware UART (pins 13 TX, 14 RX, 230400 baud by default); a
 USB `log` session usually won't receive it. Format:
 
@@ -195,7 +195,8 @@ Two more traps: `malloc(0)` crashes with `malloc(0)`, and allocating from an int
 interrupt callback) crashes with `memmgt in ISR`. Memory from `malloc` is zero-filled.
 
 The `.fap` itself is copied into RAM, so code size and static data reduce the heap. `fap_libs`
-grow it further. Check `free` (free heap, largest block) and `top` (heap per thread) in the CLI.
+grow it further. Check `free` (free heap, largest block) in the CLI; `top`'s per-thread Heap column
+is only filled while heap tracking is on.
 Large single allocations fail on fragmentation even when total free heap looks fine: allocate big
 buffers once at start, and free everything on exit (`sysctl heap_track main` then watch
 `<app name> allocation balance: N` in `log` when the app exits; non-zero means a leak).

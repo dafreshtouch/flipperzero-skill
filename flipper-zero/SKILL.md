@@ -68,23 +68,38 @@ when a task spans areas (a GPIO app with a menu needs `hardware.md` and `gui.md`
 
 ## Rules that prevent most bugs
 
-- **Callbacks run in other threads.** Draw and input callbacks run in the GUI thread, timer
-  callbacks in the timer thread. Keep them short and non-blocking; send events to the app thread
-  through a `FuriMessageQueue` or `view_dispatcher_send_custom_event`, and guard state shared with
-  a draw callback with a `FuriMutex` (or use a View model with `with_view_model`).
+- **Callbacks run in other threads.** ViewPort draw/input callbacks run in the GUI thread, timer
+  callbacks in the shared timer thread (ViewDispatcher delivers view input to the app thread, but
+  drawing stays in the GUI thread). Keep callbacks short and non-blocking, no file I/O; send events
+  to the app thread through a `FuriMessageQueue` or `view_dispatcher_send_custom_event`, and guard
+  state shared with a draw callback with a `FuriMutex` or a locking View model. Never `return` or
+  `break` inside a `with_view_model` block: the model stays locked and the UI hangs.
 - **Tear down in reverse order.** Remove each view from the ViewDispatcher before freeing the
   module that owns it; disable and remove a ViewPort from the GUI before `view_port_free`; close
   every `furi_record_open` with `furi_record_close`; free queues, mutexes, timers and threads.
   Doing it in the wrong order crashes on exit, often only sometimes.
-- **Memory.** `malloc` never returns NULL (the system crashes instead), so don't add NULL
-  checks, but don't allocate huge buffers either. Default app stack is small (2–4 KB via
-  `stack_size`); put large arrays on the heap. Strings: prefer `FuriString`.
-- **`-Werror` is on.** Mark unused parameters with `UNUSED(x)`, print `int32_t` with `%ld`
-  and a `(long)` cast, and include the header that declares each function (an "implicit
-  declaration" error means a missing include *or* a function the SDK doesn't have).
-- **Paths.** Store app data under `APP_DATA_PATH("file")` (`/ext/apps_data/<appid>/`) and bundled
-  read-only files with `fap_file_assets` + `APP_ASSETS_PATH`. The SD card may be missing: check
-  results instead of assuming success.
+- **Memory.** `malloc` never returns NULL (the system crashes instead, also on `malloc(0)`),
+  so don't add NULL checks, but don't allocate huge buffers either. Default app stack is small
+  (2–4 KB via `stack_size`); put large arrays on the heap. `furi_assert` compiles to nothing in
+  ufbt builds: use `furi_check` for checks that must run.
+- **Only exported libc.** `printf`, `sprintf`, `strncat`, `qsort` are not exported by any of the
+  three firmwares; `strcat` and `strtok` exist on Momentum/Unleashed but not Official. Use
+  `snprintf`, `strlcat`, `FuriString`, `FURI_LOG_*`. An unexported symbol fails the build's import
+  check, or worse, builds on one fork and not another.
+- **`-Werror` is on.** Mark unused parameters with `UNUSED(x)`; print `int32_t` with `%ld` +
+  `(long)` cast, `uint32_t` with `%lu`, floats with a `(double)` cast; include the header that
+  declares each function (an "implicit declaration" error means a missing include *or* a
+  function the SDK doesn't have).
+- **Module strings are borrowed.** Popup, text_box, text_input/byte_input headers and
+  variable_item labels keep your pointer instead of copying, and text_input writes into your
+  buffer as the user types: keep those buffers alive while the view is shown.
+- **Paths.** Store app data under `APP_DATA_PATH("file")` (`/ext/apps_data/<appid>/`, named
+  after the `.fap` file) and bundled read-only files with `fap_file_assets` + `APP_ASSETS_PATH`
+  (that folder is replaced when the app updates). The alias resolves per thread: inside a timer
+  callback it points to `/ext/apps_data/system`, so do file I/O from the app thread. The SD card
+  may be missing: check results instead of assuming success.
+- **Input sequence.** A tap gives Press → Short → Release; a hold gives Press → Long → Repeat… →
+  Release and never Short. Filter on the type you mean (widget button callbacks receive all types).
 - **One build per firmware.** A `.fap` loads only when its API major equals the firmware's and every
   imported function exists there. Use `fzbuild.py inspect file.fap` to predict that, and
   `#ifdef FW_ORIGIN_Momentum` / `FW_ORIGIN_Unleashed` / `FW_ORIGIN_Official` for fork-specific code.

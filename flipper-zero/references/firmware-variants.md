@@ -113,7 +113,9 @@ ufbt
 ```
 
 Switching a single home between firmwares (`ufbt update --index-url=...` on the default home)
-works too, but every switch re-downloads the SDK and forgets the previous one. Separate homes are
+works too, but every switch re-downloads the SDK and forgets the previous one. ufbt also
+remembers the last index URL, so a plain `ufbt update` afterwards stays on the fork: pass
+`--index-url=https://update.flipperzero.one/firmware/directory.json` to go back to Official. Separate homes are
 faster and avoid building with the wrong SDK by mistake. `ufbt status` shows which SDK a home holds.
 
 Other `ufbt update` modes: `--branch <name>` (dev builds of a branch), `--url <sdk.zip>`,
