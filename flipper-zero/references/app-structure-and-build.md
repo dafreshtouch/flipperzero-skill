@@ -301,7 +301,7 @@ Run in the app folder. `UFBT_HOME` picks the SDK (default `~/.ufbt`); a `.env` f
 | `ufbt lint` / `ufbt format` | clang-format check / reformat C sources (uses the SDK's `.clang-format`). |
 | `ufbt cli` | Interactive serial CLI (`FLIP_PORT=/dev/ttyACM0` if several devices). |
 | `ufbt flash_usb` (= `flash_usb_full`) | Install the firmware that matches this SDK (full update package with resources) over USB. |
-| `ufbt flash` / `jflash` | Flash that firmware over SWD (`SWD_TRANSPORT=auto|cmsis-dap|stlink|blackmagic_usb|blackmagic_wifi`). |
+| `ufbt flash` / `jflash` | Flash that firmware over SWD (`SWD_TRANSPORT=` `auto`, `cmsis-dap`, `stlink`, `blackmagic_usb`, `blackmagic_wifi`). |
 | `ufbt debug` / `ufbt blackmagic` | gdb on the SDK's `firmware.elf` via OpenOCD / Black Magic, with FAP symbol loading. |
 | `ufbt debug_other OTHER_ELF=...` | gdb on another ELF. |
 | `ufbt fap_<appid>_list` | Disassembly listing `$UFBT_HOME/build/<appid>_d.lst`. |
@@ -342,8 +342,8 @@ or signature changes. The loader (`lib/flipper_application/`) checks, in this or
 
 1. Hardware target equal (f7), else `HW Target Mismatch`.
 2. **App major == firmware major.** App major smaller → `Outdated App` (ApiTooOld). Bigger →
-   `Outdated Firmware` (ApiTooNew). The minor is not compared (the check is commented out in
-   `application_manifest.c`), despite `AppsOnSDCard.md` implying more.
+   `Outdated Firmware` (ApiTooNew). The minor is not compared (that check is commented out in
+   `application_manifest.c`).
 3. Every imported symbol resolved **by name** in the firmware's table, else `Missing Imports`.
    An app built against a newer minor loads on an older one unless it uses a newly added function.
 
@@ -354,8 +354,8 @@ instead). Exact on-screen texts and fixes: `troubleshooting.md` §2. Multi-firmw
 
 - **Logs**: `FURI_LOG_E/W/I/D/T(TAG, fmt, ...)`. View with `ufbt cli` then `log` (current system
   level) or `log debug` (temporary level; also `error|warn|info|trace`). Ctrl+C stops. Default level
-  shows E/W/I; `FURI_LOG_D` needs `log debug`. The filter is at runtime, so debug logs still cost
-  time and a heap allocation per call.
+  shows E/W/I; `FURI_LOG_D` needs `log debug`. The filter is applied at runtime, so arguments of
+  filtered-out calls are still evaluated.
 - **printf**: goes to the same log stream unprefixed and unfiltered, line-buffered until `\n`.
 - **Memory/stack**: CLI `free` (heap, largest block) and `top` (per thread `Stack Min` free bytes).
   If your app returns with < 256 bytes of stack left, the log shows
