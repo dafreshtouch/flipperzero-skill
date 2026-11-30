@@ -1,12 +1,10 @@
 # GUI: ViewPort, Canvas, Input, ViewDispatcher, Scenes, Modules
 
-**What's here:** everything needed to put pixels on the 128x64 monochrome screen and react to the
-D-pad + OK + Back: choosing an architecture, which thread runs which callback, the Canvas API,
-input semantics, ViewDispatcher + SceneManager apps, custom Views with models, the stock modules
-(with string-ownership rules), icons, and a complete multi-scene skeleton.
-**Read when:** writing or debugging any `.fap` that has a UI. All C code below compiled with ufbt
-against official SDK 1.5.1 (API 88.2); the ViewPort demo, the module snippets and the skeleton also
-compiled against Momentum mntm-012 and Unleashed unlshd-095. Nothing was run on hardware.
+**What's here:** how to draw on the 128x64 monochrome screen and handle the D-pad, OK and Back. It covers choosing an architecture, which thread runs each callback, the Canvas API, input semantics, ViewDispatcher + SceneManager apps, custom Views, the stock modules (including which strings they copy), icons, and a complete multi-scene skeleton.
+
+**Read when:** you are writing or debugging any `.fap` with a UI.
+
+**Build status:** all C code below compiled with ufbt against official SDK 1.5.1 (API 88.2). The ViewPort demo, the module snippets and the skeleton also compiled against Momentum mntm-012 and Unleashed unlshd-095. None of it was run on hardware.
 
 ## Contents
 1. [Choosing an architecture](#1-choosing-an-architecture)
@@ -28,48 +26,37 @@ compiled against Momentum mntm-012 and Unleashed unlshd-095. Nothing was run on 
 
 | Approach | Use for | Trade-off |
 |---|---|---|
-| Dialogs API (`<dialogs/dialogs.h>`: `dialog_message_show`, `dialog_file_browser_show`) | One-off message, yes/no question, file picker | Blocking call, no custom UI |
-| Raw **ViewPort** + Canvas | Games, visualizers, one custom full-screen display | Full control and your own loop; you write all navigation and widgets |
-| **ViewHolder** + one View/module | A single stock screen (e.g. a scrolling `TextBox`) | Little boilerplate; one view at a time; you need your own wait/exit mechanism |
-| **ViewDispatcher + SceneManager** | Menu-driven, multi-screen apps (nearly all official apps) | Most boilerplate; gets you stock modules, a back-stack and an event loop |
+| Dialogs API (`<dialogs/dialogs.h>`: `dialog_message_show`, `dialog_file_browser_show`) | One-off message, yes/no question, file picker | Blocks the caller; no custom UI |
+| Raw **ViewPort** + Canvas | Games, visualizers, one custom full-screen display | Full control and your own loop, but you write all navigation and widgets |
+| **ViewHolder** + one View/module | A single stock screen, e.g. a scrolling `TextBox` | Little boilerplate; one view at a time; you provide the wait/exit mechanism |
+| **ViewDispatcher + SceneManager** | Menu-driven, multi-screen apps (nearly all official apps) | Most boilerplate; you get stock modules, a back-stack and an event loop |
 
-Rule of thumb: more than one screen, or any stock module (menu, keyboard, settings list) means
-ViewDispatcher + SceneManager. A game whose only screen is a canvas uses a ViewPort. A game that also
-needs menus puts its playfield in a custom View (section 7) inside a ViewDispatcher.
+Rule of thumb: if the app has more than one screen or uses any stock module (menu, keyboard, settings list), use ViewDispatcher + SceneManager. If it is a pure-canvas game, use a ViewPort. If it is a game that also needs menus, put the playfield in a custom View (§7) inside a ViewDispatcher.
 
-Sources: `firmware: documentation/app_dev/app_dev_gui.md`, `applications/examples/example_view_dispatcher/`,
-`example_view_holder/`, `example_images/` (ViewPort), `applications/main/gpio/` (scenes).
+Sources (firmware tree): `documentation/app_dev/app_dev_gui.md`, `applications/examples/example_view_dispatcher/`, `example_view_holder/`, `example_images/` (ViewPort), `applications/main/gpio/` (scenes).
 
 ## 2. Threads: who calls your callbacks
 
 | Callback | Runs on |
 |---|---|
-| ViewPort draw and input callbacks | GUI service thread, holding the ViewPort mutex **and** the global GUI lock |
-| View draw callback (any container) | GUI thread; receives the already-locked model |
-| View input/enter/exit/custom callbacks under **ViewDispatcher** | The thread that called `view_dispatcher_run()` (input is queued, then replayed there) |
+| ViewPort draw and input callbacks | GUI thread, holding the ViewPort mutex **and** the global GUI lock |
+| View draw callback (in any container) | GUI thread; it receives the already-locked model |
+| View input/enter/exit/custom callbacks under **ViewDispatcher** | The thread that called `view_dispatcher_run()`. Input is queued and replayed there |
 | View input callback under **ViewHolder** | GUI thread |
-| Dispatcher custom/navigation/tick callbacks, scene `on_enter/on_event/on_exit` | Dispatcher thread |
-| Module callbacks (submenu item, variable-item change/enter, text input result, widget button, dialog_ex result) | Whoever runs the view's input, so the dispatcher thread under ViewDispatcher |
+| Dispatcher custom/navigation/tick callbacks; scene `on_enter`/`on_event`/`on_exit` | Dispatcher thread |
+| Module callbacks: submenu item, variable-item change/enter, text input result, widget button, dialog_ex result | Whichever thread runs the view's input, so the dispatcher thread under ViewDispatcher |
 | Popup timeout, `IconAnimation` update, `FuriTimer` callbacks | Timer service thread |
 | `FuriEventLoopTimer` created on `view_dispatcher_get_event_loop()` | Dispatcher thread |
 
-Why it matters:
-- The GUI thread renders every app plus the status bar. While your draw/input callback runs nothing
-  redraws, and in a ViewPort input callback the GUI lock is held. `furi_delay_ms`, storage I/O,
-  waiting on a full queue, or taking a mutex owned by a thread that is itself waiting on the GUI
-  freezes the device or deadlocks it. So draw callbacks must only read state and draw. Input
-  callbacks should copy the event out and return.
-- The GUI lock is a non-recursive mutex. Calling `gui_add_view_port`/`gui_remove_view_port` (or
-  `view_dispatcher_add/remove_view` on an attached dispatcher) from a draw callback or a
-  ViewPort/ViewHolder input callback deadlocks.
-- Draw (GUI thread) and your logic (your thread) touch the same data concurrently. Protect it with
-  a `FuriMutex` (ViewPort) or a `ViewModelTypeLocking` model (View).
-- Anything on a timer thread should only post an event (`view_dispatcher_send_custom_event`,
-  `furi_message_queue_put`, `view_port_update`). All three are thread-safe.
+Why this matters:
+- **The GUI thread is shared.** It renders every app plus the status bar. While your draw or input callback runs, nothing redraws. In a ViewPort input callback the GUI lock is also held. So `furi_delay_ms`, storage I/O, waiting on a full queue, or taking a mutex owned by a thread that is waiting on the GUI will freeze or deadlock the device. A draw callback should only read state and draw; an input callback should copy the event out and return.
+- **The GUI lock is not recursive.** Calling `gui_add_view_port`/`gui_remove_view_port`, or `view_dispatcher_add/remove_view` on an attached dispatcher, from a draw callback or a ViewPort/ViewHolder input callback deadlocks.
+- **Shared state needs a lock.** Draw (GUI thread) and your logic (your thread) touch the same data concurrently. Protect it with a `FuriMutex` (ViewPort) or a `ViewModelTypeLocking` model (View).
+- **Timer-thread code should only post.** Use `view_dispatcher_send_custom_event`, `furi_message_queue_put` or `view_port_update`; all are thread-safe.
 
 ## 3. ViewPort apps
 
-Compiled example: move a dot with the D-pad, Back exits. Source: `firmware: applications/examples/example_images/`.
+This compiled example moves a dot with the D-pad; Back exits. Pattern from `applications/examples/example_images/`.
 
 ```c
 #include <furi.h>
@@ -143,173 +130,110 @@ int32_t vpdemo_main(void* p) {
 }
 ```
 
-Key facts:
-- **Layers.** `GuiLayerFullscreen` hides the status bar and gives you 128x64. `GuiLayerWindow` keeps
-  the status bar and gives you a 128x51 area whose canvas origin is already offset below it.
-  `GuiLayerDesktop` and `GuiLayerStatusBar*` are for system services. Only the topmost *enabled*
-  ViewPort of the highest occupied layer is drawn and receives input.
-- **`view_port_update()` only signals.** The GUI thread redraws later. Before every redraw the canvas
-  is reset: cleared, `ColorBlack`, `FontSecondary`, left-to-right. So `canvas_clear()` in a draw
-  callback is harmless but unnecessary, and fonts/colors never carry over between frames.
-- **Lockup warning.** `view_port_update()` waits only 2 ticks for the ViewPort mutex and then logs
-  `ViewPort lockup`. That happens if you call it while holding a lock that your draw callback is
-  blocked on. Release your state mutex first, as above.
-- **Teardown order:** `view_port_enabled_set(vp,false)` → `gui_remove_view_port()` →
-  `view_port_free()` → `furi_record_close(RECORD_GUI)`. `view_port_free()` `furi_check`s that the port
-  is no longer attached to the GUI, so freeing first crashes.
-- **Full queue blocks the GUI.** `put(..., FuriWaitForever)` in the input callback blocks the GUI thread
-  if your loop stops draining the queue. Size it (8 is typical) and keep the loop responsive.
-- **Steady ticks.** For ticks that stay regular under input, run a `FuriEventLoop`: subscribe the
-  queue with `furi_event_loop_subscribe_message_queue` and add a `furi_event_loop_timer_alloc`
-  periodic timer. See `firmware: applications/examples/example_event_loop/`.
-- **Rotation.** `view_port_set_orientation(vp, ViewPortOrientationVertical)` gives a 64x128 canvas,
-  and the keys are remapped to match.
+- **Layers.** `GuiLayerFullscreen` is 128x64 with no status bar. `GuiLayerWindow` keeps the status bar and gives you 128x51, with the canvas origin already below the bar. Desktop and StatusBar layers are for system services. Only the topmost *enabled* ViewPort of the highest occupied layer is drawn and gets input.
+- **Redraws.** `view_port_update()` only signals; the GUI thread redraws later. Each redraw starts from a reset canvas (cleared, `ColorBlack`, `FontSecondary`), so `canvas_clear()` is unnecessary and fonts/colors never carry over between frames. If you call `view_port_update()` while holding a lock that your draw callback is blocked on, it gives up after 2 ticks and logs `ViewPort lockup`.
+- **Teardown order:** `view_port_enabled_set(vp,false)` → `gui_remove_view_port()` → `view_port_free()` → `furi_record_close(RECORD_GUI)`. `view_port_free()` `furi_check`s that the port is detached, so freeing it first crashes.
+- **Queue.** `put(..., FuriWaitForever)` blocks the GUI thread if your loop stops draining the queue. Size it (8 is typical) and keep the loop responsive.
+- **Steady ticks.** Use a `FuriEventLoop`: subscribe the queue with `furi_event_loop_subscribe_message_queue` and add a periodic `furi_event_loop_timer_alloc` (`applications/examples/example_event_loop/`).
+- **Rotation.** `view_port_set_orientation(vp, ViewPortOrientationVertical)` gives a 64x128 canvas and remaps the keys.
 
 ## 4. Canvas drawing
 
-Origin (0,0) is top-left; x is 0..127, y is 0..63. Coordinates are `int32_t`, and u8g2 clips anything
-off-screen. Header: `<gui/canvas.h>` (included by `gui/gui.h`); helpers are in `<gui/elements.h>`.
+Origin (0,0) is top-left: x runs 0..127 and y runs 0..63. Coordinates are `int32_t` and u8g2 clips off-screen drawing. Include `<gui/gui.h>` (it pulls in `canvas.h`); the helpers are in `<gui/elements.h>`.
 
-### Fonts (`canvas_set_font`)
-| Font | Glyphs (u8g2 font) | Cap height / line step | Use |
+| Font | u8g2 font | Cap height / line step | Use |
 |---|---|---|---|
-| `FontPrimary` | bold Helvetica 8 (`helvB08_tr`) | 8 / 12 px | Titles, headers |
-| `FontSecondary` | `haxrcorp4089_tr` | 7 / 11 px | Body text (the default after reset) |
-| `FontKeyboard` | monospace `profont11_mr` | 7 / 11 px | Hex dumps, aligned columns |
+| `FontPrimary` | bold `helvB08_tr` | 8 / 12 px | Titles |
+| `FontSecondary` | `haxrcorp4089_tr` | 7 / 11 px | Body text (default after reset) |
+| `FontKeyboard` | monospace `profont11_mr` | 7 / 11 px | Hex, columns |
 | `FontBigNumbers` | `profont22_tn` | 15 / 18 px | Big counters. **Digits and a few punctuation marks only**; letters draw nothing |
 
-All fonts cover ASCII only: UTF-8 such as `°` or Cyrillic renders as nothing. Get metrics with
-`canvas_current_font_height(canvas)`, `canvas_get_font_params(canvas, font)->leading_default`,
-`canvas_string_width(canvas, str)` and `canvas_glyph_width(canvas, ch)`. To use your own u8g2 font,
-call `canvas_set_custom_u8g2_font(canvas, u8g2_font_array)` (`firmware: applications/examples/example_custom_font/`).
+- **Fonts are ASCII-only**: UTF-8 such as `°` or Cyrillic draws nothing. Metrics: `canvas_string_width(c,str)`, `canvas_glyph_width(c,ch)`, `canvas_current_font_height(c)`, `canvas_get_font_params(c,font)->leading_default`. Custom font: `canvas_set_custom_u8g2_font(c, u8g2_font_array)` (`applications/examples/example_custom_font/`).
+- `canvas_draw_str(c, x, y, str)`: **y is the baseline**, so text at y=0 is invisible. NULL is ignored and `\n` is not interpreted.
+- `canvas_draw_str_aligned(c, x, y, horizontal, vertical, str)`: horizontal takes `AlignLeft/AlignCenter/AlignRight` and vertical takes `AlignTop/AlignCenter/AlignBottom`. The wrong axis (e.g. `AlignTop` as horizontal) hits `furi_crash()`. `AlignTop` puts the cap top at y, `AlignBottom` the baseline, `AlignCenter` the middle of the cap height.
 
-### Text
-- `canvas_draw_str(canvas, x, y, str)`: **y is the baseline**, not the top. Text drawn at y=0 is
-  invisible. A NULL `str` is ignored.
-- `canvas_draw_str_aligned(canvas, x, y, horizontal, vertical, str)`: horizontal must be
-  `AlignLeft/AlignCenter/AlignRight` and vertical `AlignTop/AlignCenter/AlignBottom`. Any other
-  value (e.g. `AlignTop` as horizontal) hits `furi_crash()`. `AlignTop` puts the cap top at y,
-  `AlignBottom` puts the baseline at y, and `AlignCenter` centers the cap height on y.
-- Multiline text, wrapping and markup are in `elements.h` (below). `canvas_draw_str` does not
-  interpret `\n`.
-
-### Shapes, colors, bitmaps
 | Call | Notes |
 |---|---|
-| `canvas_draw_dot(c,x,y)` / `canvas_draw_line(c,x1,y1,x2,y2)` | |
-| `canvas_draw_box(c,x,y,w,h)` / `canvas_draw_frame(c,x,y,w,h)` | Filled / outline rectangle |
-| `canvas_draw_rbox(c,x,y,w,h,r)` / `canvas_draw_rframe(c,x,y,w,h,r)` | Rounded corners. u8g2 requires `w,h >= 2*(r+1)` |
-| `canvas_draw_circle(c,x,y,r)` / `canvas_draw_disc(c,x,y,r)` | Outline / filled, centered on x,y |
+| `canvas_draw_dot(c,x,y)`, `canvas_draw_line(c,x1,y1,x2,y2)` | |
+| `canvas_draw_box` / `canvas_draw_frame(c,x,y,w,h)` | Filled / outline |
+| `canvas_draw_rbox` / `canvas_draw_rframe(c,x,y,w,h,r)` | Rounded; u8g2 requires `w,h >= 2*(r+1)` |
+| `canvas_draw_disc` / `canvas_draw_circle(c,x,y,r)` | Filled / outline, centered on x,y |
 | `canvas_draw_triangle(c,x,y,base,height,CanvasDirection)` | |
-| `canvas_set_color(c, ColorBlack / ColorWhite / ColorXOR)` | Black sets pixels, White clears them, XOR inverts what is underneath. `canvas_invert_color(c)` swaps black and white |
-| `canvas_draw_icon(c,x,y,&I_name)` | Compiled-in image (section 9). x,y is the top-left corner |
-| `canvas_draw_icon_ex(c,x,y,&I_name,IconRotation90)` | Rotation 0/90/180/270 |
+| `canvas_set_color(c, ColorBlack/ColorWhite/ColorXOR)` | Black sets pixels, White clears them, XOR inverts. `canvas_invert_color(c)` swaps black and white |
+| `canvas_draw_icon(c,x,y,&I_name)`, `canvas_draw_icon_ex(c,x,y,&I_name,IconRotation90)` | Compiled-in image (§9); x,y is the top-left |
 | `canvas_draw_icon_animation(c,x,y,anim)` | Current frame of an `IconAnimation*` |
-| `canvas_draw_xbm(c,x,y,w,h,bits)` | Raw XBM: rows padded to whole bytes, LSB is the leftmost pixel |
+| `canvas_draw_xbm(c,x,y,w,h,bits)` | Raw XBM: rows padded to bytes, LSB = leftmost pixel |
 | `canvas_set_bitmap_mode(c,true)` | Transparent bitmaps: only set bits are drawn |
-| `canvas_width(c)` / `canvas_height(c)` | Respects layer and orientation |
+| `canvas_width(c)`, `canvas_height(c)` | Respects layer and orientation |
 
-### elements.h helpers
-| Helper | Draws |
+| elements.h helper | Draws |
 |---|---|
-| `elements_button_left/center/right(c,"Text")` | Standard 12 px tall soft-key labels on the bottom row, drawn in the current font (use `FontSecondary`). Keep content above y=51 |
-| `elements_button_up/down(c,"Text")` | Top-left / top-right variants |
-| `elements_multiline_text_aligned(c,x,y,h,v,text)` / `elements_multiline_text(c,x,y,text)` | Text containing `\n` |
-| `elements_text_box(c,x,y,w,h,h_align,v_align,text,strip_to_dots)` | Word-wrapped box; markup `\e#bold\e#`, `\e*mono\e*`, `\e!inverse\e!` |
-| `elements_scrollbar(c,pos,total)` / `elements_scrollbar_pos(c,x,y,h,pos,total)` | 3 px scrollbar at the right edge / at a position |
-| `elements_frame`, `elements_slightly_rounded_frame/box`, `elements_bold_rounded_frame`, `elements_bubble`, `elements_bubble_str` | Decorative frames |
-| `elements_progress_bar(c,x,y,w,0.0f..1.0f)` / `elements_progress_bar_with_text(...,"40%")` | |
-| `elements_string_fit_width(c,furi_str,w)` / `elements_scrollable_text_line(...)` | Truncate with ellipsis / marquee |
+| `elements_button_left/center/right(c,"Txt")`, `elements_button_up/down` | Standard soft-key labels, 12 px tall on the bottom row (up/down go in the top corners). Uses the current font, so set `FontSecondary`, and keep content above y≈51 |
+| `elements_multiline_text_aligned(c,x,y,h,v,text)`, `elements_multiline_text(c,x,y,text)` | Text containing `\n` |
+| `elements_text_box(c,x,y,w,h,h_al,v_al,text,strip_to_dots)` | Word-wrapped box with markup `\e#bold\e#`, `\e*mono\e*`, `\e!inverse\e!` |
+| `elements_scrollbar(c,pos,total)`, `elements_scrollbar_pos(c,x,y,h,pos,total)` | 3 px scrollbar at the right edge / at a given spot |
+| `elements_progress_bar(c,x,y,w,0..1.0f)`, `elements_progress_bar_with_text(...,"40%")` | |
+| `elements_frame`, `elements_slightly_rounded_frame/box`, `elements_bold_rounded_frame`, `elements_bubble(_str)` | Frames |
+| `elements_string_fit_width(c,furi_str,w)`, `elements_scrollable_text_line(...)` | Truncate with ellipsis / marquee |
 
-Compiled fragment (the icons come from section 9):
+Compiled fragment (the icons come from §9):
 ```c
 static const uint8_t arrow_xbm[] = {0x18, 0x3C, 0x7E, 0xFF, 0x18, 0x18, 0x18, 0x18}; // 8x8, LSB = leftmost
 
 void showcase_draw(Canvas* canvas, IconAnimation* anim) {
     canvas_set_font(canvas, FontPrimary);                  // bold, ~8 px cap height
     canvas_draw_str(canvas, 2, 10, "Title");               // y = baseline!
-    canvas_set_font(canvas, FontSecondary);
-    canvas_draw_str_aligned(canvas, 64, 32, AlignCenter, AlignCenter, "centered");
-    uint16_t w = canvas_string_width(canvas, "centered");
-    canvas_draw_line(canvas, 64 - w / 2, 38, 64 + w / 2, 38);
-    canvas_draw_rframe(canvas, 80, 12, 30, 14, 3);         // rounded outline
     canvas_set_color(canvas, ColorXOR);                    // invert what's underneath
     canvas_draw_box(canvas, 0, 28, 128, 9);
     canvas_set_color(canvas, ColorBlack);
     canvas_draw_icon(canvas, 2, 50, &I_heart_8x8);
-    canvas_draw_icon_ex(canvas, 12, 50, &I_heart_8x8, IconRotation90);
     canvas_draw_icon_animation(canvas, 22, 50, anim);
     canvas_set_bitmap_mode(canvas, true);                  // only set bits drawn
     canvas_draw_xbm(canvas, 32, 50, 8, 8, arrow_xbm);
     canvas_set_bitmap_mode(canvas, false);
-    elements_button_center(canvas, "OK");
-    elements_scrollbar(canvas, 2, 5);
 }
 ```
 
 ## 5. Input events
 
-```c
-typedef struct { uint32_t sequence; /* union */ InputKey key; InputType type; } InputEvent;
-// InputKey:  InputKeyUp, InputKeyDown, InputKeyRight, InputKeyLeft, InputKeyOk, InputKeyBack
-// InputType: InputTypePress, InputTypeRelease, InputTypeShort, InputTypeLong, InputTypeRepeat
-```
+`InputEvent` has the fields `uint32_t sequence`, `InputKey key` and `InputType type`. Keys: `InputKeyUp/Down/Right/Left/Ok/Back`. Types: `InputTypePress/Release/Short/Long/Repeat`.
 
-Order of events (from `firmware: applications/services/input/input.c`; timer period 150 ms):
-- **Tap:** `Press` → `Short` → `Release`. `Short` is published just *before* `Release`, and only if
-  the key was released before the long-press threshold.
-- **Hold:** `Press` → `Long` (about 300 ms) → `Repeat` every ~150 ms → `Release`. **No `Short`.**
-- Every `Press` gets a matching `Release`. The GUI and ViewDispatcher track keys held down and
-  deliver the whole press to the ViewPort/View that saw the `Press`, dropping orphan
-  Short/Long/Repeat events. In practice the press that launched your app (OK in the menu) never
-  reaches you.
+Event order (`applications/services/input/input.c`, 150 ms timer):
+- **Tap:** `Press` → `Short` → `Release`. `Short` is sent just before `Release`, and only if the key was released before the long-press threshold.
+- **Hold:** `Press` → `Long` (≈300 ms) → `Repeat` every ≈150 ms → `Release`. **A hold never produces `Short`.**
+- **Pairing:** every `Press` gets its `Release`. The GUI and ViewDispatcher deliver a whole press to the ViewPort/View that saw its `Press` and drop orphan events, so the OK press that launched your app never reaches you.
 
-Conventions:
-- Buttons and menu actions fire on `Short`.
-- Movement in games uses `Press` + `Repeat`, so held keys auto-repeat.
-- `Long` is for a secondary action.
-- **Back `Short` means back or exit.** ViewDispatcher treats an unconsumed Back `Short` *or* `Long`
-  as navigation.
-- For logging, use `input_get_key_name(key)` and `input_get_type_name(type)`.
+Conventions: buttons and menu actions fire on `Short`. Game movement uses `Press` + `Repeat`. `Long` is for secondary actions. **Back `Short` means back/exit**, and ViewDispatcher treats an unconsumed Back `Short` *or* `Long` as navigation. For logging, use `input_get_key_name(key)` and `input_get_type_name(type)`.
 
 ## 6. ViewDispatcher + SceneManager
 
-A **View** draws and handles input for one screen. The **ViewDispatcher** owns one fullscreen
-ViewPort, a registry of Views by `uint32_t` id, and a `FuriEventLoop` that runs on your thread.
-The **SceneManager** is a back-stack of scene ids, each scene having `on_enter`, `on_event` and
-`on_exit` handlers. Typically scenes *share* the module instances: `on_enter` configures a module
-and switches to it, and `on_exit` resets it.
+A **View** draws and handles input for one screen. The **ViewDispatcher** owns a fullscreen ViewPort, a registry of Views keyed by `uint32_t` id, and a `FuriEventLoop` that runs on your thread. The **SceneManager** is a back-stack of scene ids, each with `on_enter`, `on_event` and `on_exit`. Scenes usually *share* module instances: `on_enter` configures a module and switches to it, and `on_exit` resets it.
 
-### 6.1 Lifecycle (exact order; see the skeleton in section 10)
-1. `furi_record_open(RECORD_GUI)`
-2. `view_dispatcher_alloc()`. Do this **on the thread that will call `view_dispatcher_run`**: the
-   event loop is bound to its allocating thread and `furi_check`s it.
-3. `scene_manager_alloc(&handlers, app)`
-4. `view_dispatcher_set_event_callback_context(vd, app)`, then `..._set_custom_event_callback(vd, cb)`
-   and `..._set_navigation_event_callback(vd, cb)`
-5. `view_dispatcher_attach_to_gui(vd, gui, ViewDispatcherTypeFullscreen)` (`...TypeWindow` keeps the
-   status bar)
-6. Allocate the modules and Views, then call `view_dispatcher_add_view(vd, id, module_get_view(m))`
-   for each. Reusing an id `furi_check`s; adding the same View under two ids is allowed.
-7. `scene_manager_next_scene(sm, FirstScene)`
-8. `view_dispatcher_run(vd)` blocks until `view_dispatcher_stop()`
-9. `view_dispatcher_remove_view()` for **every** id. `view_dispatcher_free()` `furi_check`s that
-   none are left.
-10. `view_dispatcher_free(vd)` (also detaches from the GUI) → `scene_manager_free(sm)` → free the modules → `furi_record_close(RECORD_GUI)`
+### 6.1 Lifecycle (code in §10)
+1. `furi_record_open(RECORD_GUI)`.
+2. `view_dispatcher_alloc()`, **on the thread that will call `view_dispatcher_run`**. Its event loop is bound to the allocating thread and `furi_check`s it.
+3. `scene_manager_alloc(&handlers, app)`.
+4. Set the callbacks: `view_dispatcher_set_event_callback_context`, `..._set_custom_event_callback`, `..._set_navigation_event_callback`.
+5. `view_dispatcher_attach_to_gui(vd, gui, ViewDispatcherTypeFullscreen)`, or `...Window` to keep the status bar.
+6. `view_dispatcher_add_view(vd, id, x_get_view(x))` for every module or View. A duplicate id `furi_check`s; one View under two ids is fine.
+7. `scene_manager_next_scene(sm, FirstScene)`.
+8. `view_dispatcher_run(vd)`, which blocks until `view_dispatcher_stop()`.
+9. `view_dispatcher_remove_view()` for **every** id.
+10. `view_dispatcher_free` (also detaches from the GUI; `furi_check`s that no views remain) → `scene_manager_free` → module `_free`s → `furi_record_close`.
 
-`view_dispatcher_enable_queue()` is **deprecated and a no-op** (`FURI_DEPRECATED`, it only produces a
-compiler warning). The queue is always on in official firmware, Momentum and Unleashed, so delete
-the call from old code. Avoid `view_dispatcher_check_id()`. In current firmware source it returns
-true when the id is *free*, the opposite of its doc comment, and Momentum does not export it.
+Two calls to avoid:
+- `view_dispatcher_enable_queue()` is **deprecated and a no-op** (it only causes a `-Wdeprecated-declarations` warning). The queue is always on in all three firmwares, so delete the call from old code.
+- `view_dispatcher_check_id()` returns true when the id is *free* in current firmware source, the opposite of its doc comment, and Momentum doesn't export it.
 
-### 6.2 Scene tables: the X-macro pattern (as in every official app)
-`scenes/myapp_scene_config.h`, one line per scene `(prefix, name, Id)`:
+### 6.2 Scene tables: the X-macro pattern used by every official app
+
+**`scenes/myapp_scene_config.h`** has one line per scene, `(prefix, name, Id)`:
 ```c
 ADD_SCENE(myapp, menu, Menu)
 ADD_SCENE(myapp, counter, Counter)
 ADD_SCENE(myapp, about, About)
 ```
-`scenes/myapp_scene.h` (deliberately no include guard around the config include):
+**`scenes/myapp_scene.h`** (the config file has no include guard on purpose):
 ```c
 #pragma once
 #include <gui/scene_manager.h>
@@ -332,7 +256,7 @@ extern const SceneManagerHandlers myapp_scene_handlers;
 #include "myapp_scene_config.h"
 #undef ADD_SCENE
 ```
-`scenes/myapp_scene.c`:
+**`scenes/myapp_scene.c`**:
 ```c
 #include "myapp_scene.h"
 
@@ -361,68 +285,50 @@ const SceneManagerHandlers myapp_scene_handlers = {
     .scene_num = MyAppSceneNum,
 };
 ```
-Each scene then lives in `scenes/myapp_scene_<name>.c` and defines the three functions. ufbt
-compiles every `.c` under the app folder, subfolders included.
+Each scene then lives in `scenes/myapp_scene_<name>.c` and defines its three handlers. ufbt compiles every `.c` under the app folder, subfolders included.
 
-### 6.3 Event flow
-- **Custom event.** A module callback calls `view_dispatcher_send_custom_event(vd, id)`. The id is
-  queued, then on the dispatcher thread the current View's custom callback gets it first. If that
-  doesn't consume it, your custom-event callback runs, which calls
-  `scene_manager_handle_custom_event(sm, id)`, which calls the current scene's `on_event` with
-  `{SceneManagerEventTypeCustom, id}`.
-- **Back.** The current View's input callback returns false for Back. If the View has a previous
-  callback, the dispatcher switches to the view it returns. Otherwise your navigation callback calls
-  `scene_manager_handle_back_event(sm)`, which runs `on_event({SceneManagerEventTypeBack})`. If that
-  returns false, `scene_manager_previous_scene()` pops: the old scene's `on_exit` runs, then the
-  previous scene's `on_enter`. On the **first** scene the pop runs its `on_exit` and returns false,
-  your navigation callback returns false, and the dispatcher stops, so the app exits.
+### 6.3 Event flow and navigation
 
-Why route actions through custom events instead of switching scenes inside the module callback?
-It keeps every navigation decision in one place (`on_event`). It also defers the switch until the
-module has finished processing the key: some modules call you while holding their model lock
-(variable_item_list's enter callback, for example), and your `on_exit` will reset that same module.
+- **Custom event:** a module callback calls `view_dispatcher_send_custom_event(vd, id)`. The event is queued, then on the dispatcher thread the current View's custom callback sees it first. If not consumed, your custom-event callback calls `scene_manager_handle_custom_event(sm, id)`, and the current scene's `on_event` receives `{SceneManagerEventTypeCustom, id}`.
+- **Back:** the View's input callback returns false. If the View has a previous callback, the dispatcher switches to the id it returns. Otherwise your navigation callback calls `scene_manager_handle_back_event(sm)`, which delivers `on_event({SceneManagerEventTypeBack})`. If that returns false, the manager pops: `on_exit` of the current scene, then `on_enter` of the previous. On the **first** scene the pop runs `on_exit` and returns false, your callback returns false, the dispatcher stops, and the app exits.
 
-| SceneManager call | Effect |
+**Why route actions through custom events** instead of switching scenes inside module callbacks:
+- All navigation stays in `on_event`.
+- The switch waits until the module has finished processing the key. Some modules call you while holding their model lock (variable_item_list's enter callback, for example), and your `on_exit` is about to reset that very module.
+
+| Call | Effect |
 |---|---|
-| `scene_manager_next_scene(sm, id)` | `on_exit(current)`, push `id`, `on_enter(id)` |
-| `scene_manager_previous_scene(sm)` | Pop the current scene, `on_exit` it, `on_enter` the previous one. Returns false if nothing was left |
-| `scene_manager_search_and_switch_to_previous_scene(sm, id)` | Pop back to an earlier `id`, discarding the scenes in between (e.g. "Saved" popup → back to the list) |
-| `scene_manager_search_and_switch_to_previous_scene_one_of(sm, ids, n)` | Same, for the first match among several ids |
-| `scene_manager_search_and_switch_to_another_scene(sm, id)` | Keep only the first scene, then push `id` |
-| `scene_manager_has_previous_scene(sm, id)` / `scene_manager_get_current_scene(sm)` | Queries |
-| `scene_manager_set_scene_state(sm, id, u32)` / `get_scene_state` | One `uint32_t` per scene that survives exit/enter. Typically the submenu cursor |
-| `scene_manager_stop(sm)` | Calls `on_exit` of the current scene without popping it. To quit from code: `scene_manager_stop(sm); view_dispatcher_stop(vd);` |
+| `scene_manager_next_scene(sm,id)` | `on_exit(cur)`, push `id`, `on_enter(id)` |
+| `scene_manager_previous_scene(sm)` | Pop the current scene, `on_exit` it, `on_enter` the previous. Returns false if nothing remains |
+| `scene_manager_search_and_switch_to_previous_scene(sm,id)` | Pop back to an earlier `id`, discarding the scenes in between |
+| `..._search_and_switch_to_previous_scene_one_of(sm,ids,n)` | Same, for the first match |
+| `scene_manager_search_and_switch_to_another_scene(sm,id)` | Keep only the first scene, then push `id` |
+| `scene_manager_has_previous_scene(sm,id)`, `scene_manager_get_current_scene(sm)` | Queries |
+| `scene_manager_set_scene_state(sm,id,u32)` / `get_scene_state` | One `uint32_t` per scene that survives exit/enter; typically the menu cursor |
+| `scene_manager_stop(sm)` | Runs the current scene's `on_exit` without popping it. To quit from code: `scene_manager_stop(sm); view_dispatcher_stop(vd);` |
 
 `view_dispatcher_switch_to_view(vd, VIEW_NONE)` also stops the dispatcher.
 
 ### 6.4 Ticks, timers, background threads
-- **Tick.** `view_dispatcher_set_tick_event_callback(vd, cb, period_ms)` with
-  `cb → scene_manager_handle_tick_event(sm)` delivers `SceneManagerEventTypeTick` to the current
-  scene. It is a low-priority idle tick: it is skipped while the loop is busy, so it is not
-  monotonic. It requires the dispatcher to own its loop (`view_dispatcher_alloc`, not
-  `view_dispatcher_alloc_ex`).
-- **Regular timing.** Attach a timer to the dispatcher's loop. Its callback runs on the dispatcher
-  thread, so it may touch views and models like any scene code. Compiled:
-  ```c
-  app->timer = furi_event_loop_timer_alloc(
-      view_dispatcher_get_event_loop(app->view_dispatcher),
-      myapp_timer_callback,           // void cb(void* context)
-      FuriEventLoopTimerTypePeriodic,
-      app);
-  furi_event_loop_timer_start(app->timer, furi_ms_to_ticks(1000));
-  // teardown, BEFORE view_dispatcher_free(): the loop furi_check()s that no timers remain
-  furi_event_loop_timer_free(app->timer);
-  ```
-  Never call `furi_event_loop_run()` on the dispatcher's loop yourself; `view_dispatcher_run()`
-  already does.
-- **Worker threads.** Talk to the UI only through `view_dispatcher_send_custom_event()`, which is
-  thread-safe. It blocks while the dispatcher's 16-entry queue is full. Never flood it *from the
-  dispatcher thread itself*: if the queue fills there, nothing is left to drain it.
+
+- **Tick:** `view_dispatcher_set_tick_event_callback(vd, cb, period_ms)`, with `cb` calling `scene_manager_handle_tick_event(sm)`, delivers `SceneManagerEventTypeTick` to the current scene. It is a low-priority idle tick that is skipped while the loop is busy, so it is not regular. It needs a dispatcher-owned loop (`view_dispatcher_alloc`, not `_alloc_ex`).
+- **Regular timing:** attach a timer to the dispatcher's loop. Its callback runs on the dispatcher thread, so it may touch views and models. Compiled:
+```c
+app->timer = furi_event_loop_timer_alloc(
+    view_dispatcher_get_event_loop(app->view_dispatcher),
+    myapp_timer_callback,           // void cb(void* context)
+    FuriEventLoopTimerTypePeriodic,
+    app);
+furi_event_loop_timer_start(app->timer, furi_ms_to_ticks(1000));
+// teardown, BEFORE view_dispatcher_free(): the loop furi_check()s that no timers remain
+furi_event_loop_timer_free(app->timer);
+```
+- Never call `furi_event_loop_run()` on that loop yourself; `view_dispatcher_run()` already does.
+- **Worker threads:** reach the UI only via `view_dispatcher_send_custom_event()`, which is thread-safe. It blocks while the 16-entry queue is full, so never flood it from the dispatcher thread itself: nothing would be left to drain it.
 
 ## 7. Custom View with a model
 
-This is the compiled `views/counter_view.c` used by the skeleton. Left/Right change a number and OK
-calls back into the scene. Source pattern: `firmware: applications/main/gpio/views/gpio_test.c`.
+This is `views/counter_view.c` from the skeleton: Left/Right change a number and OK calls back into the scene. Pattern from `applications/main/gpio/views/gpio_test.c`.
 
 ```c
 // views/counter_view.h
@@ -515,61 +421,38 @@ void counter_view_set_ok_callback(CounterView* cv, CounterViewCallback cb, void*
 ```
 
 Rules:
-- **The two callbacks get different pointers.** The draw callback receives the **model**. The
-  input, enter, exit and custom callbacks receive the **context** set with `view_set_context()`.
-  Mixing them up compiles fine and crashes at runtime.
-- **Model type.** `ViewModelTypeLocking` guards the model with a recursive mutex, needed because
-  draw runs on the GUI thread while input/scene code runs on yours. Use `ViewModelTypeLockFree`
-  only for data where a torn read is harmless. `view_allocate_model` can be called once per View.
-  The model starts zeroed.
-- **`with_view_model(view, Type * name, { code }, update)`** locks the model, runs the code, unlocks,
-  and redraws if `update` is true (a runtime bool is fine). It is a plain macro, so **never
-  `return`, `break` or `goto` out of the block**: the unlock is skipped, and the next redraw blocks
-  the GUI thread forever. Compute inside the block and return after it.
-- **Input return value.** Return `true` to consume the event. Return `false` for keys you don't
-  handle, especially Back, so the dispatcher can navigate.
-- `view_set_enter_callback` / `view_set_exit_callback` start and stop per-view resources (timers,
-  animations). `view_tie_icon_animation(view, anim)` makes an `IconAnimation` redraw the View on
-  each frame.
-- `view_set_previous_callback(view, cb)` returns a view id to go back to without scenes. `VIEW_NONE`
-  exits, and `VIEW_IGNORE` (the default when unset) defers to the navigation callback. Leave it
-  unset when using SceneManager.
+- **Different callbacks get different pointers.** The draw callback receives the **model**. Input, enter, exit and custom callbacks receive the **context** set with `view_set_context()`. Mixing them up compiles fine and crashes at runtime.
+- **Model type.** `ViewModelTypeLocking` guards the model with a recursive mutex; you need it because draw runs on the GUI thread while input runs on yours. Use `ViewModelTypeLockFree` only when torn reads are harmless. You can allocate a model only once per View; it starts zeroed.
+- **`with_view_model(view, Type * name, { code }, update)`** locks the model, runs the block, unlocks, and redraws if `update` is true (a runtime bool works). It is a plain macro, so **never `return`, `break` or `goto` out of the block**: the unlock is skipped, and the next redraw blocks the GUI thread forever.
+- **Input return value.** Return `true` when you consume the event and `false` for keys you don't handle, *especially Back*, so the dispatcher can navigate.
+- **Enter/exit callbacks.** `view_set_enter_callback` / `view_set_exit_callback` start and stop per-view timers or animations. `view_tie_icon_animation(view, anim)` makes an `IconAnimation` redraw the View on each frame.
+- **Previous callback.** `view_set_previous_callback(view, cb)` returns the view id to go back to, for navigation without scenes. `VIEW_NONE` exits; `VIEW_IGNORE`, the default when unset, defers to the navigation callback. Leave it unset when you use SceneManager.
 - **Freeing.** `view_free()` frees the model too. Remove the View from the dispatcher before freeing it.
 
 ## 8. Stock modules
 
-All live in `<gui/modules/*.h>`, are exported in all three SDKs, and follow one pattern:
-`x_alloc()`, `x_get_view()`, configure, `x_reset()` (in `on_exit`), `x_free()`.
+All modules are in `<gui/modules/*.h>` and exported in all three SDKs. They share one pattern: `x_alloc()`, `x_get_view()`, configure, `x_reset()` in `on_exit`, `x_free()`. The **Strings** column says whether the module copies strings you pass or keeps your pointer. "**ptr**" means it reads your pointer on every redraw, so a stack buffer that goes out of scope draws garbage or crashes; use literals, app-struct fields or a `FuriString` that outlives the screen.
 
-| Module | Purpose | Key calls | String ownership |
+| Module | Purpose | Key calls | Strings |
 |---|---|---|---|
-| `submenu` | Vertical text menu | `submenu_add_item(m,label,index,cb,ctx)`, `submenu_set_header`, `submenu_set_selected_item`, `submenu_get_selected_item`, `submenu_change_item_label`, `submenu_add_item_ex` (callback gets every `InputType`) | label, header **copied** |
-| `variable_item_list` | Settings rows with `< value >` | `variable_item_list_add(l,label,count,change_cb,ctx)` → `VariableItem*`, `variable_item_set_current_value_index/text`, `variable_item_get_context`, `variable_item_list_set_enter_callback` (non-NULL callback required, `furi_check`) | label **NOT copied**; value text copied |
-| `widget` | Composable static screen | `widget_add_string_element`, `_string_multiline_`, `_text_box_`, `_text_scroll_`, `_button_`, `_icon_`, `_rect_`, `_circle_`, `_line_element`; `widget_reset` | copied |
-| `dialog_ex` | Header, text, icon, up to 3 soft buttons | `dialog_ex_set_header/text/icon`, `_set_left/center/right_button_text`, `_set_result_callback(d, cb(DialogExResult,ctx))`, `_set_context` | copied |
-| `popup` | Message with optional auto-dismiss | `popup_set_header/text/icon`, `popup_set_callback`, `popup_set_context`, `popup_set_timeout(ms)`, `popup_enable_timeout` | **NOT copied** |
-| `text_input` | On-screen keyboard | `text_input_set_result_callback(t,cb,ctx,buf,size,clear_default)`, `_set_header_text`, `_set_validator`, `_set_minimum_length` | header **NOT copied**; edits *your* `buf` in place |
-| `byte_input` | Hex byte editor | `byte_input_set_result_callback(b,done_cb,changed_cb,ctx,bytes,count)`, `_set_header_text` | header **NOT copied**; edits `bytes` in place |
-| `number_input` | Signed integer entry | `number_input_set_result_callback(n,cb(ctx,int32_t),ctx,current,min,max)`, `_set_header_text` | copied |
-| `date_time_input` | Edit a `DateTime` | `date_time_input_set_result_callback(d,changed_cb,done_cb,ctx,DateTime*)`, `_set_editable_fields(d,y,mo,d,h,mi,s)` | edits your struct |
-| `text_box` | Scrollable read-only text | `text_box_set_text`, `_set_font(TextBoxFontText/Hex)`, `_set_focus(TextBoxFocusStart/End)` | **NOT copied** (keep the `FuriString` alive) |
-| `loading` | Hourglass animation | `loading_alloc/get_view/free` only | consumes *all* keys, Back included |
-| `menu` | Icon menu (like the main menu) | `menu_add_item(m,label,icon,index,cb,ctx)`, `menu_set_selected_item` | |
-| `button_menu` | Grid of buttons | `button_menu_add_item(m,label,index,cb,type,ctx)`, `_set_header`, `_set_selected_item` | |
-| `button_panel` | Icon buttons in a matrix | `button_panel_reserve`, `button_panel_add_item`, `_add_label`, `_add_icon` | |
-| `file_browser` | Embedded file browser view | `file_browser_alloc(FuriString* result)`, `_configure`, `_start`, `_set_callback`. Usually simpler: `dialog_file_browser_show()` | |
+| `submenu` | Text menu | `submenu_add_item(m,label,index,cb(ctx,index),ctx)`, `_set_header`, `_set_selected_item`, `_get_selected_item`, `_change_item_label`, `_add_item_ex` (callback gets every `InputType`) | copied |
+| `variable_item_list` | Settings rows `< value >` | `variable_item_list_add(l,label,count,change_cb,ctx)`→`VariableItem*`, `variable_item_set_current_value_index/_text`, `variable_item_get_context`, `variable_item_list_set_enter_callback` (callback must be non-NULL) | label **ptr**, value copied |
+| `widget` | Composed static screen | `widget_add_string_element`, `_string_multiline_`, `_text_box_`, `_text_scroll_`, `_button_`, `_icon_`, `_rect_`, `_circle_`, `_line_element`; `widget_reset` | copied |
+| `dialog_ex` | Header, text, icon, up to 3 soft keys | `dialog_ex_set_header/_text/_icon`, `_set_left/center/right_button_text`, `_set_result_callback(cb(DialogExResult,ctx))`, `_set_context` | copied |
+| `popup` | Message, optional auto-dismiss | `popup_set_header/_text/_icon`, `_set_callback`, `_set_context`, `_set_timeout(ms)`, `_enable_timeout` | **ptr** |
+| `text_input` | Keyboard | `text_input_set_result_callback(t,cb,ctx,buf,size,clear_default)`, `_set_header_text`, `_set_validator`, `_set_minimum_length` | header **ptr**; edits *your* `buf` in place |
+| `byte_input` | Hex bytes | `byte_input_set_result_callback(b,done_cb,changed_cb,ctx,bytes,count)`, `_set_header_text` | header **ptr**; edits `bytes` in place |
+| `number_input` | Integer | `number_input_set_result_callback(n,cb(ctx,int32_t),ctx,cur,min,max)`, `_set_header_text` | copied |
+| `date_time_input` | `DateTime` | `date_time_input_set_result_callback(d,changed_cb,done_cb,ctx,DateTime*)`, `_set_editable_fields(d,y,mo,d,h,mi,s)` | edits your struct |
+| `text_box` | Scrollable read-only text | `text_box_set_text`, `_set_font(TextBoxFontText/Hex)`, `_set_focus(TextBoxFocusStart/End)` | **ptr** |
+| `loading` | Hourglass | alloc/get_view/free only | swallows *all* keys, Back included |
+| `menu` / `button_menu` / `button_panel` | Icon menu / button grid / icon matrix | `menu_add_item(m,label,icon,index,cb,ctx)`; `button_menu_add_item(m,label,index,cb,type,ctx)`; `button_panel_reserve/_add_item` | |
+| `file_browser` | Embedded browser | `file_browser_alloc(FuriString* result)`, `_configure`, `_start`, `_set_callback`; usually `dialog_file_browser_show()` is simpler | |
 | `empty_screen` | Blank View | alloc/get_view/free | |
 
-"NOT copied" means the module stores your pointer and reads it on every redraw. A stack buffer
-that goes out of scope draws garbage or crashes. Use string literals, app-struct fields or a
-`FuriString` that outlives the screen.
+Submenu and widget appear in the skeleton (§10). The snippets below are scene code compiled against the skeleton's `MyApp`, extended with `VariableItemList* var_list; TextInput* text_input; Popup* popup; uint8_t level; char name[24];` plus matching view ids and events.
 
-Submenu and widget are shown in the skeleton (section 10). The rest of these snippets are scene
-code compiled against the skeleton's `MyApp`, extended with
-`VariableItemList* var_list; TextInput* text_input; Popup* popup; uint8_t level; char name[24];`
-plus matching view ids and events.
-
-**variable_item_list:** an option row plus an action row:
+**variable_item_list:** one option row and one action row.
 ```c
 static const char* const level_names[] = {"Low", "Mid", "High"};
 
@@ -596,9 +479,7 @@ void myapp_scene_settings_on_enter(void* context) {
 // on_exit: variable_item_list_reset(app->var_list);
 ```
 
-**text_input:** the keyboard writes into your buffer *as the user types*. Back leaves the partial
-edit in place. If you need cancel semantics, edit a scratch copy and commit it in the result
-callback. The result callback fires on the Save key once at least the minimum length is entered.
+**text_input:** the keyboard writes into your buffer *while the user types*, so after Back the partial edit stays. If you need cancel semantics, edit a scratch copy and commit it in the result callback. The result callback fires on Save once the minimum length is reached. `clear_default_text = true` makes the first keypress replace the pre-filled text. Maximum length is `size - 1`.
 ```c
 static void name_done(void* context) { // Save key pressed
     MyApp* app = context;
@@ -614,13 +495,8 @@ void myapp_scene_name_on_enter(void* context) {
 }
 // on_exit: text_input_reset(app->text_input);
 ```
-The last argument, `clear_default_text = true`, means the first key press replaces the
-pre-filled text instead of appending to it. The maximum length is `size - 1`.
 
-**popup with timeout.** The timer starts when the view is *entered*, so configure it before
-`switch_to_view`. `popup_reset()` clears the callback and the timeout, so set them on every enter.
-The callback runs on the **timer thread** on timeout, or on the input path for any short key press,
-so it only posts an event:
+**popup with timeout:** the timer starts when the view is *entered*, so configure the popup before `switch_to_view`. `popup_reset()` clears the callback and the timeout, so set both on every enter. The callback runs on the **timer thread** on timeout, and on the input path for any short keypress, so it should only post an event.
 ```c
 static void saved_popup_callback(void* context) { // timeout (timer thread) or any short key
     MyApp* app = context;
@@ -650,62 +526,36 @@ bool myapp_scene_saved_on_event(void* context, SceneManagerEvent event) {
 // on_exit: popup_reset(app->popup);
 ```
 
-**widget buttons** (`widget_add_button_element`): the `ButtonCallback(GuiButtonType, InputType, ctx)`
-fires for **every** input type of that key: Press, Short, Release, Long and Repeat. Without a
-filter on `InputTypeShort` your action runs two or three times. The same applies to
-`submenu_add_item_ex` and `button_menu`. `dialog_ex` sends Press/Release results only after
-`dialog_ex_enable_extended_events()`.
+**Callbacks that see every input type:** a widget button's `ButtonCallback(GuiButtonType, InputType, ctx)` fires for **every** input type of its key (Press, Short, Release, Long, Repeat). Without a filter on `InputTypeShort`, the action runs two or three times. The same is true of `submenu_add_item_ex` and `button_menu`. `dialog_ex` reports Press/Release only after `dialog_ex_enable_extended_events()`.
 
-**ViewHolder** (single View, no dispatcher; `firmware: applications/examples/example_view_holder/`):
-`view_holder_alloc()` → `view_holder_attach_to_gui(vh, gui)` (fullscreen) →
-`view_holder_set_view(vh, view)` → `view_holder_set_back_callback(vh, cb, ctx)` (called on an
-unconsumed Back Short) → block your thread (e.g. on a `FuriApiLock` or a queue) →
-`view_holder_set_view(vh, NULL)` → `view_holder_free(vh)`, which `furi_check`s that the view is
-NULL → free the module. View input callbacks run on the GUI thread here. Never call
-`view_holder_set_view` from one, because it busy-waits for the current key to be released.
+**ViewHolder** (one View, no dispatcher; `applications/examples/example_view_holder/`). Sequence:
+1. `view_holder_alloc()`
+2. `view_holder_attach_to_gui(vh, gui)` (fullscreen)
+3. `view_holder_set_view(vh, view)`
+4. `view_holder_set_back_callback(vh, cb, ctx)`. It fires on an unconsumed Back Short.
+5. Block your thread, e.g. on a `FuriApiLock` or a queue.
+6. `view_holder_set_view(vh, NULL)`
+7. `view_holder_free(vh)`, which `furi_check`s that the view is NULL. Then free the module.
+
+Under ViewHolder, View input callbacks run on the GUI thread. Never call `view_holder_set_view` from one: it busy-waits for the key to be released.
 
 ## 9. Icons and images
 
-- **Manifest.** `fap_icon_assets="images"` in `application.fam` (the ufbt template already sets it).
-  Every `images/<name>.png` becomes `const Icon I_<name>` in the generated header `<appid>_icons.h`,
-  which you include as `#include "<appid>_icons.h"`. Dashes in file names become underscores.
-  Example: `images/heart_8x8.png` → `canvas_draw_icon(canvas, x, y, &I_heart_8x8)`.
-- **Format.** Draw icons in pure black and white. The converter (`scripts/flipper/assets/icon.py`)
-  does PIL `convert("1")`: color/gray images get dithered and **alpha is ignored**, so a
-  transparent pixel takes its RGB value, which is often black. Flatten onto white. Black pixels
-  are drawn; white pixels are left unset, or erase if drawn over content without
-  `canvas_set_bitmap_mode(canvas, true)`.
-- **Animations.** Make a subfolder `images/<name>/` containing a text file `frame_rate`
-  (frames/s, e.g. `4`) and frames `frame_00.png, frame_01.png, …`. Frames are sorted by file name
-  and must all be the same size. The result is `const Icon A_<name>`. To play it:
-  ```c
-  IconAnimation* anim = icon_animation_alloc(&A_spinner_8x8);
-  icon_animation_set_update_callback(anim, anim_update_cb, vp); // timer thread: call view_port_update(vp)
-  icon_animation_start(anim);
-  // draw: canvas_draw_icon_animation(canvas, x, y, anim);
-  icon_animation_stop(anim); icon_animation_free(anim);
-  ```
-  In a custom View, use `view_tie_icon_animation(view, anim)` instead of the update callback, and
-  start/stop the animation in the View's enter/exit callbacks. `canvas_draw_icon(&A_x)` draws
-  frame 0 only.
-- **App icon.** `fap_icon="myapp.png"` must be exactly **10x10** and at most 32 bytes compressed;
-  the build fails otherwise. It is shown in the Apps browser.
-- **Firmware icons.** Official firmware and Unleashed do **not** export their built-in icons to apps
-  (no `I_*` symbols in `api_symbols.csv`). Ship your own PNGs. Momentum exports about 260 of them;
-  see section 11.
+- **Image assets.** Set `fap_icon_assets="images"` in `application.fam` (the ufbt template already does). Every `images/<name>.png` becomes `const Icon I_<name>` (dashes become underscores) in the generated `<appid>_icons.h`. Example: `#include "myapp_icons.h"`, then `canvas_draw_icon(canvas, x, y, &I_heart_8x8);` for `images/heart_8x8.png`.
+- **Format.** Draw icons in pure black and white. The converter (`scripts/flipper/assets/icon.py`) does PIL `convert("1")`, so color and gray get dithered. **Alpha is ignored**: a transparent pixel takes its underlying RGB value, which is often black, so flatten onto white. Black pixels are drawn. White pixels clear what's underneath unless `canvas_set_bitmap_mode(c, true)` is on.
+- **Animations.** Make a folder `images/<name>/` holding a text file `frame_rate` (frames per second, e.g. `4`) plus same-size frames `frame_00.png, frame_01.png, …` (sorted by name). This yields `const Icon A_<name>`. Play it with `icon_animation_alloc(&A_name)` → `icon_animation_set_update_callback(a, cb, ctx)` → `icon_animation_start(a)`, and draw with `canvas_draw_icon_animation`. The update callback runs on the timer thread, so just call `view_port_update` there. In a View, use `view_tie_icon_animation(view, a)` instead and start/stop the animation in enter/exit. `canvas_draw_icon(&A_x)` draws only frame 0. To free: `icon_animation_stop` + `icon_animation_free`.
+- **App icon.** `fap_icon="myapp.png"` must be exactly **10x10** and at most 32 bytes compressed, or the build fails.
+- **Firmware icons.** Official firmware and Unleashed export **no** built-in icons (no `I_*` symbols in `api_symbols.csv`), so ship your own PNGs. Momentum exports about 264 (§11).
 
 ## 10. Complete skeleton
 
-Submenu → Counter (custom View from section 7) or About (widget) → Back returns, and Back on the
-menu exits. It uses the scene files from section 6.2 and the view from section 7. Compiled
-unchanged with ufbt against official 1.5.1, Momentum mntm-012 and Unleashed unlshd-095.
+Flow: submenu → Counter (the custom View from §7) or About (widget) → Back returns; Back on the menu exits. The scene table files are in §6.2 and the view in §7. Compiled unchanged with ufbt against official 1.5.1, Momentum mntm-012 and Unleashed unlshd-095.
 
 ```
-myapp/
-  application.fam   myapp.png (10x10)   images/   myapp.h   myapp.c
-  scenes/myapp_scene_config.h  myapp_scene.h  myapp_scene.c          (section 6.2)
-  scenes/myapp_scene_menu.c  myapp_scene_counter.c  myapp_scene_about.c
-  views/counter_view.h  counter_view.c                               (section 7)
+myapp/  application.fam  myapp.png(10x10)  images/  myapp.h  myapp.c
+        scenes/myapp_scene_config.h  myapp_scene.h  myapp_scene.c        (§6.2)
+        scenes/myapp_scene_menu.c  myapp_scene_counter.c  myapp_scene_about.c
+        views/counter_view.h  counter_view.c                             (§7)
 ```
 
 ```python
@@ -923,67 +773,54 @@ void myapp_scene_about_on_exit(void* context) {
 }
 ```
 
-To extend it, add a line to `myapp_scene_config.h`, create `scenes/myapp_scene_<name>.c` with the
-three handlers, add a view id plus an `add_view`/`remove_view` pair, and add any new event ids.
+To add a scene: add a line to `myapp_scene_config.h`, create `scenes/myapp_scene_<name>.c` with its three handlers, add a view id with its `add_view`/`remove_view` pair, and add any new event ids.
 
 ## 11. Variant notes (Momentum / Unleashed)
 
-Verified by diffing `targets/f7/api_symbols.csv` (only `+` rows are callable) and the SDK headers of
-official 1.5.1 (API 88.2), Momentum mntm-012 (API 87.1) and Unleashed unlshd-095 (API 88.26).
-Everything used in the code above exists with identical signatures in all three.
+These notes come from diffing the `+` rows of `targets/f7/api_symbols.csv` and the SDK headers of official 1.5.1 (API 88.2), Momentum mntm-012 (API 87.1) and Unleashed unlshd-095 (API 88.26). Every call used in the code above exists with the same signature in all three.
 
-**Unleashed** is a strict superset of the official GUI API. Extras:
-- `view_dispatcher_show_loading(vd)`: a built-in spinner until the next view switch. It consumes all
-  keys.
-- `loading_set_text`, `loading_set_progress`, `loading_reset_progress`
-- `canvas_set_orientation` / `canvas_get_orientation`, `canvas_current_font_width`,
-  `canvas_draw_icon_bitmap`
-- `elements_scrollable_text_line_str`
-- `submenu_add_lockable_item`, `submenu_remove_item`, `submenu_set_orientation`
-- `variable_item_list_get`, `variable_item_set_locked`
-- `menu_set_style`, `button_panel_reset_selection`
-- `gui_set_lockdown_inhibit`, `gui_is_lockdown`
-- `file_browser_worker_set_folder_error_callback`
+For per-firmware builds, API-version mismatches and the `FW_ORIGIN_Official/Momentum/Unleashed` guard macros, see `firmware-variants.md`.
 
-**Momentum** is *missing* four official functions: `canvas_get_buffer`, `canvas_get_buffer_size`,
-`gui_view_port_send_to_back` and `view_dispatcher_check_id`. Also,
-`widget_add_text_box_element()` returns `WidgetElement*` instead of `void`, which is source-compatible
-as long as you ignore the result. Momentum-only additions:
-- `canvas_current_font_width`, `canvas_draw_icon_animation_ex` (scaled), `canvas_draw_overlay`
-- `elements_scrollbar_horizontal`, `elements_scrollable_text_line_centered`
-- `submenu_add_lockable_item`, `submenu_remove_item`, `submenu_set_orientation`
-- `variable_item_list_get`, `variable_item_list_set_header`, `variable_item_set_locked`
-- `menu_get_selected_item`, `text_input_show_illegal_symbols`
-- `gui_set_hide_statusbar`, `gui_set_lockdown_inhibit`, `gui_is_lockdown`
-- `file_browser_set_select_right`, plus file-browser-worker filter helpers
-- ASCII keyboard input: `AsciiEvent`, `view_port_ascii_callback_set`, `view_set_ascii_callback`
-- About 264 exported firmware icons (`I_ButtonCenter_7x7`, `I_Ok_btn_9x9`, `I_back_10px`, `A_Loading_24`, …)
+**Momentum lacks** `canvas_get_buffer`, `canvas_get_buffer_size`, `gui_view_port_send_to_back` and `view_dispatcher_check_id`. Its `widget_add_text_box_element()` returns `WidgetElement*` instead of `void`; calling it as a statement is portable.
 
-Common to both: the `Font` enum gains `FontBatteryPercent` *after* `FontBigNumbers`, so the four
-standard font values are unchanged. `submenu_remove_item` also exists in official firmware
-*dev* (API 88.5) but not in release 1.5.1.
+**Momentum-only GUI additions:**
+- Canvas and elements: `canvas_current_font_width`, `canvas_draw_icon_animation_ex` (scaled), `canvas_draw_overlay`, `elements_scrollbar_horizontal`, `elements_scrollable_text_line_centered`
+- Submenu: `submenu_add_lockable_item`, `submenu_remove_item`, `submenu_set_orientation`
+- Variable item list: `variable_item_list_get`, `variable_item_list_set_header`, `variable_item_set_locked`
+- Other modules: `menu_get_selected_item`, `text_input_show_illegal_symbols`, `file_browser_set_select_right`
+- GUI: `gui_set_hide_statusbar`, `gui_set_lockdown_inhibit`, `gui_is_lockdown`
+- ASCII keyboard events: `AsciiEvent`, `view_port_ascii_callback_set`, `view_set_ascii_callback`
+- About 264 firmware icons (`I_ButtonCenter_7x7`, `I_Ok_btn_9x9`, `I_back_10px`, `A_Loading_24`, …). Using any of them breaks the official build.
 
-Portability rule: anything listed above as variant-only breaks the official build (and vice versa
-for the four functions Momentum lacks). Guard such calls behind your own build flag or avoid them.
-Build each variant's `.fap` with that variant's SDK; API-version compatibility is covered in the
-build reference.
+**Unleashed-only GUI additions** (Unleashed is a strict superset of official):
+- `view_dispatcher_show_loading(vd)`: a built-in spinner until the next view switch. It swallows all keys.
+- Loading: `loading_set_text`, `loading_set_progress`, `loading_reset_progress`
+- Canvas: `canvas_set/get_orientation`, `canvas_current_font_width`, `canvas_draw_icon_bitmap`, `elements_scrollable_text_line_str`
+- Submenu and lists: `submenu_add_lockable_item`, `submenu_remove_item`, `submenu_set_orientation`, `variable_item_list_get`, `variable_item_set_locked`
+- Other: `menu_set_style`, `button_panel_reset_selection`, `gui_set_lockdown_inhibit`, `gui_is_lockdown`
+
+**Both forks:**
+- The `Font` enum gains `FontBatteryPercent` *after* `FontBigNumbers`, so the four standard values are unchanged.
+- The ViewDispatcher queue and event-loop model, including the `enable_queue` deprecation, matches official.
+- `submenu_remove_item` is also in official *dev* (API 88.5), but not in release 1.5.1.
 
 ## 12. Gotcha checklist
 
 | Symptom | Cause / fix |
 |---|---|
-| UI freezes, or the whole device hangs | Blocking work or `furi_delay_ms` in a ViewPort draw/input callback (GUI thread). Queue the event and do the work in your loop |
-| Freeze after some key press in a custom View | `return`/`break` inside a `with_view_model` block left the model locked |
-| `furi_check` crash on exit | Views still registered at `view_dispatcher_free()`; `view_port_free()` before `gui_remove_view_port()`; `view_holder_free()` with a view still set; event-loop timer not freed before `view_dispatcher_free()` |
-| `furi_crash` in draw | Wrong `Align` axis in `canvas_draw_str_aligned` (e.g. `AlignTop` as horizontal) |
-| Text invisible or clipped at the top | `canvas_draw_str` y is the baseline; use `AlignTop` or y ≥ font height |
-| Garbage text / crash after leaving a function | Passed a stack buffer to `popup_set_*`, `text_box_set_text`, `text_input_set_header_text`, `byte_input_set_header_text` or a `variable_item_list_add` label (stored by pointer) |
-| Action runs 2–3 times per press | Widget button / `submenu_add_item_ex` / `button_menu` callbacks get every `InputType`; filter `InputTypeShort` |
-| Action never fires on a long press | You only handle `Short`; a hold produces `Long`/`Repeat`, never `Short` |
-| Back does nothing in a custom View | The input callback returned `true` for Back |
-| Popup never closes | Timeout set before `popup_reset()` or after `switch_to_view`, or `popup_enable_timeout()` forgotten |
-| Variable item shows an empty value | `variable_item_set_current_value_text()` not called after `variable_item_list_add` |
-| Blank big numbers | `FontBigNumbers` has digits/punctuation only |
-| Image drawn as a black blob | Transparent PNG: alpha is ignored. Flatten onto white |
+| Whole device freezes | Blocking or slow work (`furi_delay_ms`, file I/O, full queue) in a ViewPort draw/input callback on the GUI thread. Queue the event and work in your loop |
+| Freeze after a key press in a custom View | `return`/`break` inside a `with_view_model` block left the model locked |
+| `furi_check` crash on exit | One of: a View still registered at `view_dispatcher_free()`; `view_port_free()` before `gui_remove_view_port()`; `view_holder_free()` with a view still set; an event-loop timer not freed before `view_dispatcher_free()` |
+| `furi_crash` in draw | Wrong `Align` axis in `canvas_draw_str_aligned` |
+| Text invisible or clipped at the top | `canvas_draw_str` takes a baseline y; use `AlignTop` or y ≥ font height |
+| Garbage text, or a crash once a function returns | Stack buffer passed to `popup_set_*`, `text_box_set_text`, `text_input_set_header_text`, `byte_input_set_header_text` or a `variable_item_list_add` label (all stored by pointer) |
+| Action runs 2–3 times per press | Widget button / `submenu_add_item_ex` / `button_menu` callback not filtered on `InputTypeShort` |
+| Nothing happens on a long press | Only `Short` handled; a hold yields `Long`/`Repeat`, never `Short` |
+| Back does nothing in a custom View | The input callback returns `true` for Back |
+| Popup never closes | Timeout set after `switch_to_view`, wiped by `popup_reset()`, or `popup_enable_timeout()` missing |
+| Settings row shows an empty value | `variable_item_set_current_value_text()` never called after `variable_item_list_add` |
+| Big numbers blank | `FontBigNumbers` has digits/punctuation only |
+| Image draws as a black blob | Transparent PNG: alpha is ignored, so flatten onto white |
 | `ViewPort lockup` in the log | `view_port_update()` called while holding a mutex the draw callback waits on |
-| Deprecation warning for `view_dispatcher_enable_queue` | Delete the call; the queue is always on |
+| `view_dispatcher_enable_queue` deprecation warning | Delete the call |
+| Builds on official, fails on Momentum (or vice versa) | Variant-only symbol (§11); guard it with `FW_ORIGIN_*` |
