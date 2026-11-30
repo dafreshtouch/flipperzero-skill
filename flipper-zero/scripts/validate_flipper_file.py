@@ -294,8 +294,9 @@ def check_frequency(e, rep):
     if f is None or any(lo <= f <= hi for lo, hi in BANDS):
         return
     if any(lo <= f <= hi for lo, hi in EXT_BANDS):
-        rep.warn(e.line, f"{f} Hz is outside 300-348/387-464/779-928 MHz; only Momentum/"
-                         "Unleashed with the extended-range setting accept it")
+        rep.warn(e.line, f"{f} Hz is outside 300-348/387-464/779-928 MHz: official rejects it; "
+                         "Momentum/Unleashed take 350/467 MHz stock, the rest only with "
+                         "extended range enabled")
     else:
         rep.err(e.line, f"{f} Hz is not in any radio band; Frequency is in Hz (433920000)")
 
@@ -529,8 +530,8 @@ def check_badusb(text, rep, path):
             if cmd in ("DEFAULT_DELAY", "DEFAULTDELAY") and UINT.match(arg):
                 default_delay = int(arg)
             held += {"HOLD": 1, "RELEASE": -1}.get(cmd, 0)
-            if held > 5:
-                rep.err(n, "at most 5 keys can be held at once")
+            if held > 6:
+                rep.err(n, "at most 6 keys can be held at once (HID report limit; docs say 5)")
             if held < 0:
                 rep.err(n, "RELEASE without a matching HOLD stops the script with an error")
                 held = 0

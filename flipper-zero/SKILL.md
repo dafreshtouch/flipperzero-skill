@@ -107,7 +107,10 @@ when a task spans areas (a GPIO app with a menu needs `hardware.md` and `gui.md`
 ## Device files and the CLI
 
 - Generate files in the exact format from `file-formats.md` / `badusb.md`, then run
-  `python3 scripts/validate_flipper_file.py <file>` and fix anything it reports. Tell the user
+  `python3 scripts/validate_flipper_file.py <file>` and fix anything it reports. The format is
+  stricter than it looks: exactly one space after `Key:`, case-sensitive protocol names, IR
+  address/command as 4 little-endian bytes, full `FuriHalSubGhzPreset…` names in `.sub` files,
+  and BadUSB silently presses the first letter of an unknown or lowercase command. Tell the user
   where the file goes on the SD card (e.g. `/ext/infrared/`, `/ext/badusb/`) and how to copy it
   (qFlipper, an SD card reader, or `scripts/flipper_serial.py push`).
 - For the serial CLI, only one program can hold the port: close qFlipper and lab.flipper.net
