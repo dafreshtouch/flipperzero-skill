@@ -370,7 +370,12 @@ continuing. `furi_hal_sd_is_present()` reports only the card-detect pin. See `st
 
 - Load checks and messages come from the same `lib/flipper_application/` code in all three. Momentum
   words the import failure `Update Application or Firmware to compatible versions (MissingImports)`.
-  The loader dialogs of the forks weren't in the sources checked here; expect similar wording.
+- On an API **major** mismatch the forks don't refuse outright: they show a dialog titled
+  `App Too New` / `App Too Old` with `APP:88 > FW:87` / `This app might not work` / `Continue anyways?`.
+  Momentum first maps the app and only offers Continue if every import resolves (otherwise the
+  normal load error); Unleashed offers Continue directly. Continuing can work, but a symbol whose
+  signature differs between SDKs can crash later, so treat the dialog as a sign to rebuild with
+  the device's SDK (`applications/services/loader/loader.c` in each fork).
 - API majors differ (Momentum 87 vs Official/Unleashed 88 at the time of writing), so a `.fap` from
   one SDK typically shows `Outdated App` or `Outdated Firmware` on the other; an Unleashed build on
   Official shows `Missing Imports` only if it uses Unleashed-only functions. `firmware-variants.md`.

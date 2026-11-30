@@ -26,8 +26,20 @@ firmwares) does two checks:
 | Preload | app API **major** == firmware API major (the minor is *not* compared) | app major < fw major: `Update Application to use with this Firmware (ApiTooOld)` · app major > fw major: `Update Firmware to use with this Application (ApiTooNew)` |
 | Load | every imported symbol exists in the firmware's export table (resolved **by name**) | `Update Firmware to use with this Application (MissingImports)` (Momentum words it `Update Application or Firmware to compatible versions (MissingImports)`) |
 
+How each firmware reacts to a major mismatch (verified in each fork's
+`applications/services/loader/loader.c`):
+
+| Firmware | On API major mismatch |
+|---|---|
+| Official | Refuses with the ApiTooOld / ApiTooNew message above |
+| Momentum | Maps the app first; if every import resolves, shows **`App Too New`/`App Too Old`, `APP:88 > FW:87`, `This app might not work`, `Continue anyways?`** (Cancel / Continue); otherwise the load error |
+| Unleashed | Shows the same dialog with only a **Continue** button (Back cancels) |
+
+Continuing on a fork can work, but signatures are not checked, so it can also crash later. Tell
+users the dialog means "rebuild with this firmware's SDK", not "press Continue".
+
 Consequences:
-- Firmwares with different API majors never share `.fap`s, even for a hello-world.
+- Firmwares with different API majors don't share `.fap`s reliably, even for a hello-world.
 - Same major + all imported functions present → the app loads, even if the minor versions differ.
 - Symbols are matched by name only. If a fork changed a function's signature, the loader will not
   notice and the app can misbehave at runtime. This is why the safe practice is **one build per
@@ -57,6 +69,13 @@ What that meant on 2026-11-30:
   is a snapshot, not a rule: compare majors each time.
 - A device on a `dev` or `rc` channel may be on a different API than `release`. Install the SDK
   for the same channel (`fzbuild.py setup --channel dev`).
+- The API also moves between releases of the same fork (mntm-011 was 86.0, mntm-012 is 87.1;
+  unlshd-094 was 88.19), so match the device's exact version, not just its fork. For an older
+  release, point ufbt at that release's SDK zip (the `--url` mode needs `--hw-target f7`):
+  - Official: `https://update.flipperzero.one/builds/firmware/<version>/flipper-z-f7-sdk-<version>.zip`
+  - Momentum: `https://up.momentum-fw.dev/builds/firmware/mntm-0XX/flipper-z-f7-sdk-mntm-0XX.zip`
+  - Unleashed: `https://unleashedflip.com/fw/unlshd-0XX/flipper-z-f7-sdk-unlshd-0XX.zip`
+  The exact URL of every file is listed in the fork's `directory.json`.
 
 ## 3. Workflow with fzbuild.py
 
@@ -118,8 +137,8 @@ remembers the last index URL, so a plain `ufbt update` afterwards stays on the f
 `--index-url=https://update.flipperzero.one/firmware/directory.json` to go back to Official. Separate homes are
 faster and avoid building with the wrong SDK by mistake. `ufbt status` shows which SDK a home holds.
 
-Other `ufbt update` modes: `--branch <name>` (dev builds of a branch), `--url <sdk.zip>`,
-`--local <sdk.zip>`, `--hw-target f7`.
+Other `ufbt update` modes: `--branch <name>` (dev builds of a branch), `--url <sdk.zip>` (add
+`--hw-target f7`, it can't be inferred), `--local <sdk.zip>`.
 
 ## 5. Writing portable code
 

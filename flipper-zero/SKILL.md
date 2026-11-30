@@ -101,8 +101,11 @@ when a task spans areas (a GPIO app with a menu needs `hardware.md` and `gui.md`
 - **Input sequence.** A tap gives Press → Short → Release; a hold gives Press → Long → Repeat… →
   Release and never Short. Filter on the type you mean (widget button callbacks receive all types).
 - **One build per firmware.** A `.fap` loads only when its API major equals the firmware's and every
-  imported function exists there. Use `fzbuild.py inspect file.fap` to predict that, and
-  `#ifdef FW_ORIGIN_Momentum` / `FW_ORIGIN_Unleashed` / `FW_ORIGIN_Official` for fork-specific code.
+  imported function exists there (Momentum and Unleashed instead show an "App Too New/Old …
+  Continue anyways?" dialog, which means "rebuild", not "press Continue"). The API also changes
+  between releases of the same fork, so match the device's exact version. Use
+  `fzbuild.py inspect file.fap` to predict loading, and `#ifdef FW_ORIGIN_Momentum` /
+  `FW_ORIGIN_Unleashed` / `FW_ORIGIN_Official` for fork-specific code.
 
 ## Device files and the CLI
 
